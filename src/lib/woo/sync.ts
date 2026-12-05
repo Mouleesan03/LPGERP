@@ -274,7 +274,7 @@ export async function processEvent(eventId: number) {
 }
 
 /**
- * Safety net (cron every 15 min + "Sync now"): retry failed events and pull any orders
+ * Safety net (daily cron + "Sync now"): retry failed events and pull any orders
  * changed on the website since the last sync, in case a webhook was missed.
  */
 export async function reconcile(orgId: string) {

@@ -34,7 +34,7 @@ export default async function WooSettingsPage() {
   const checks = [
     { ok: configured, label: 'REST API keys', hint: configured ? (process.env.WOO_STORE_URL ?? '') : 'WOO_STORE_URL, WOO_CONSUMER_KEY, WOO_CONSUMER_SECRET' },
     { ok: hasSecret, label: 'Webhook secret', hint: hasSecret ? 'Set' : 'WOO_WEBHOOK_SECRET' },
-    { ok: Boolean(process.env.CRON_SECRET), label: 'Backup sync every 15 min', hint: process.env.CRON_SECRET ? 'On' : 'CRON_SECRET' },
+    { ok: Boolean(process.env.CRON_SECRET), label: 'Backup sync once a day', hint: process.env.CRON_SECRET ? 'On' : 'CRON_SECRET' },
   ]
 
   return (

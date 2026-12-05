@@ -8,13 +8,20 @@ async function wooGet<T>(path: string, params: Record<string, string | number> =
   Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, String(v)))
   const auth = Buffer.from(`${env.wooConsumerKey()}:${env.wooConsumerSecret()}`).toString('base64')
   const res = await fetch(url, {
-    headers: { Authorization: `Basic ${auth}`, Accept: 'application/json' },
+    headers: { Authorization: `Basic ${auth}`, Accept: 'application/json', 'User-Agent': 'HertsGas-ERP/1.0 (+https://hertsgas-erp.vercel.app)' },
     cache: 'no-store',
     signal: AbortSignal.timeout(20000),
   })
   if (!res.ok) {
     const text = await res.text().catch(() => '')
-    throw new Error(`WooCommerce ${res.status} on ${path}: ${text.slice(0, 200)}`)
+    if (/<html/i.test(text)) {
+      const firewall = /just a moment|cloudflare|cf-chl|attention required/i.test(text)
+      throw new Error(firewall
+        ? `The website firewall (Cloudflare) blocked the server (${res.status}). Add a Cloudflare rule that skips security checks for /wp-json/wc/.`
+        : `The website answered ${res.status} with a web page instead of data. Check the REST API keys and that the site is online.`)
+    }
+    if (res.status === 401) throw new Error('The website refused the REST API keys (401). Check WOO_CONSUMER_KEY and WOO_CONSUMER_SECRET in Vercel.')
+    throw new Error(`WooCommerce ${res.status} on ${path}: ${text.replace(/\s+/g, ' ').slice(0, 160)}`)
   }
   return res.json() as Promise<T>
 }
