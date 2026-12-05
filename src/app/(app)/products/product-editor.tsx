@@ -5,9 +5,9 @@ import { useRouter } from 'next/navigation'
 import { Icon } from '@/components/ui/icon'
 import { Modal } from '@/components/ui/modal'
 import { ProductThumb } from '@/components/ui/product-thumb'
-import { importWebsiteProducts, removeProductImage, saveProduct, uploadProductImage, type ImportState } from './actions'
+import { importWebsiteProducts, pullFromWebsite, pushToWebsite, removeProductImage, saveProduct, uploadProductImage, type ImportState, type StockSyncState } from './actions'
 
-export type P = { id?: string; name: string; sku: string; category: string; size_kg: number | null; price_pence: number; cost_pence?: number; cylinder_charge_pence: number; vat_rate: number; woo_product_id: number | null; woo_variation_ids: number[]; active: boolean; image_url: string | null; description?: string | null }
+export type P = { id?: string; name: string; sku: string; category: string; size_kg: number | null; price_pence: number; cost_pence?: number; cylinder_charge_pence: number; vat_rate: number; woo_product_id: number | null; woo_variation_ids: number[]; active: boolean; image_url: string | null; description?: string | null; stock_qty?: number | null; low_stock_at?: number }
 const pounds = (p: number) => (p / 100).toFixed(2)
 const gbp = (p: number) => new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }).format(p / 100)
 const CATS: [string, string][] = [['propane', 'Propane'], ['butane', 'Butane'], ['bbq_patio', 'BBQ & Patio'], ['forklift', 'Forklift'], ['accessory', 'Part']]
@@ -24,6 +24,7 @@ export function ProductRow({ p, canEdit }: { p: P; canEdit: boolean }) {
           <span className="block cap truncate"><span className="hidden sm:inline">{p.sku || 'no SKU'} · VAT {Number(p.vat_rate)}%{p.cylinder_charge_pence ? ` · new +${gbp(p.cylinder_charge_pence)}` : ''}</span>{!linked ? <span className="sm:hidden text-[#B54708] inline-flex items-center gap-1"><Icon name="globe" size={12} />not linked</span> : null}{!p.active ? <span> · off sale</span> : null}</span>
         </span>
         <span className="src hidden sm:inline-flex" style={linked ? { background: '#F4EBFF', color: '#6941C6' } : { background: '#FFFAEB', color: '#B54708' }}>{linked ? 'WEB LINKED' : 'NOT LINKED'}</span>
+        {p.stock_qty != null ? <span className="src num" title="In stock" style={p.stock_qty <= 0 ? { background: '#FEF3F2', color: '#B42318' } : p.stock_qty <= (p.low_stock_at ?? 5) ? { background: '#FFFAEB', color: '#B54708' } : { background: '#ECFDF3', color: '#067647' }}>{p.stock_qty <= 0 ? 'OUT' : `${p.stock_qty} left`}</span> : null}
         <span className="num font-semibold text-right whitespace-nowrap">{gbp(p.price_pence)}</span>
         {canEdit ? <button type="button" className="btn2 !h-10 !w-10 sm:!w-auto !px-0 sm:!px-3.5 text-sm" aria-label={`Edit ${p.name}`} onClick={() => setOpen(true)}><Icon name="pen" size={17} /><span className="hidden sm:inline">Edit</span></button> : null}
       </div>
@@ -92,6 +93,7 @@ function ProductModal({ open, onClose, p }: { open: boolean; onClose: () => void
     } else if (removeImage && p?.id) {
       await removeProductImage(p.id)
     }
+    if (r.error) { setError(r.error); router.refresh(); return } // saved here, website update failed
     reset(); onClose(); router.refresh()
   })
 
@@ -145,6 +147,9 @@ function ProductModal({ open, onClose, p }: { open: boolean; onClose: () => void
             </select>
           </label>
           <label><span className="lbl">SKU</span><input className="inp" name="sku" defaultValue={p?.sku} placeholder="HG-PROPANE-19KG" /></label>
+          <label><span className="lbl">In stock <span className="font-normal text-[#A3A3A3]">(blank = not counted)</span></span><input className="inp num" name="stock" inputMode="numeric" defaultValue={p?.stock_qty ?? ''} placeholder="e.g. 40" /></label>
+          <label><span className="lbl">Warn when stock is at</span><input className="inp num" name="low_stock_at" inputMode="numeric" defaultValue={p?.low_stock_at ?? 5} /></label>
+          <p className="sm:col-span-2 cap -mt-1">Stock goes down when an order is placed and back up if it is cancelled. With website updates on, the website gets the same number.</p>
 
           <div className="sm:col-span-2 mt-2 pt-4 border-t border-[#F1F1F2]">
             <div className="flex items-center gap-2 mb-2"><Icon name="globe" size={16} className="text-[#6941C6]" /><span className="text-sm font-semibold">Website link</span></div>
@@ -175,7 +180,7 @@ export function ImportFromWebsite() {
   return (
     <>
       <button type="button" className="btn2 max-sm:!w-11 max-sm:!px-0" onClick={() => setOpen(true)} aria-label="Get photos from website"><Icon name="globe" size={18} /><span className="hidden sm:inline">From website</span></button>
-      <Modal open={open} onClose={close} size="sm" title="Get photos from website" subtitle="hertsgas.co.uk"
+      <Modal open={open} onClose={close} size="sm" title="Website" subtitle="hertsgas.co.uk"
         footer={res?.ok
           ? <button type="button" className="btn flex-1" onClick={close}>Done</button>
           : <><button type="button" className="btn2 flex-1" onClick={close} disabled={pending}>Cancel</button><button type="button" className="btn flex-1" onClick={run} disabled={pending}>{pending ? 'Getting photos…' : 'Get photos'}</button></>}>
@@ -192,9 +197,28 @@ export function ImportFromWebsite() {
               <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} className="w-5 h-5 accent-[#C2410C]" />
             </label>
             {res?.error ? <p role="alert" className="text-[#B42318]">{res.error}</p> : null}
+            <StockSync />
           </div>
         )}
       </Modal>
     </>
+  )
+}
+
+/** Prices and stock: copy from the website once, then this app is in charge and sends its numbers back. */
+function StockSync() {
+  const router = useRouter()
+  const [res, setRes] = useState<StockSyncState>()
+  const [pending, start] = useTransition()
+  const run = (fn: () => Promise<StockSyncState>) => start(async () => { const r = await fn(); setRes(r); router.refresh() })
+  return (
+    <div className="mt-2 pt-3 border-t border-[#F1F1F2] flex flex-col gap-2">
+      <span className="font-semibold text-ink">Prices & stock</span>
+      <div className="grid grid-cols-2 gap-2">
+        <button type="button" className="btn2 text-sm" disabled={pending} onClick={() => run(pullFromWebsite)}><Icon name="download" size={16} />Get from website</button>
+        <button type="button" className="btn2 text-sm" disabled={pending} onClick={() => run(pushToWebsite)}><Icon name="sync" size={16} className={pending ? 'animate-spin' : ''} />Send to website</button>
+      </div>
+      {res?.message ? <p role="status" className={`text-[13px] ${res.ok ? 'text-[#067647]' : 'text-[#B42318]'}`}>{res.message}</p> : <p className="cap">Get: copy website prices and stock here (do this once, after importing orders). Send: put this app&apos;s prices and stock on the website.</p>}
+    </div>
   )
 }

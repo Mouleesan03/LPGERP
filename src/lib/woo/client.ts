@@ -65,24 +65,3 @@ export async function pingStore(): Promise<{ ok: boolean; message: string }> {
   }
 }
 
-/**
- * Mark a website order Completed after it is delivered here (WooCommerce then emails the customer).
- * Only when WOO_WRITE_BACK=1 and the REST key has Read/Write permission. Never throws.
- */
-export async function completeWooOrder(wooOrderId: number): Promise<{ ok: boolean; message: string }> {
-  if (process.env.WOO_WRITE_BACK !== '1' || !env.wooConfigured()) return { ok: false, message: 'Write-back is off' }
-  try {
-    const auth = Buffer.from(`${env.wooConsumerKey()}:${env.wooConsumerSecret()}`).toString('base64')
-    const res = await fetch(`${env.wooStoreUrl()}/wp-json/wc/v3/orders/${wooOrderId}`, {
-      method: 'PUT',
-      headers: { Authorization: `Basic ${auth}`, Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'HertsGas-ERP/1.0 (+https://hertsgas-erp.vercel.app)' },
-      body: JSON.stringify({ status: 'completed' }),
-      cache: 'no-store',
-      signal: AbortSignal.timeout(15000),
-    })
-    if (res.ok) return { ok: true, message: 'Completed on website' }
-    return { ok: false, message: res.status === 401 || res.status === 403 ? 'The REST key needs Read/Write permission to complete website orders.' : `Website answered ${res.status}` }
-  } catch (e) {
-    return { ok: false, message: (e as Error).message }
-  }
-}

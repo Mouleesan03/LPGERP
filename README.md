@@ -15,6 +15,7 @@ Stack: Next.js 16 · Supabase (Postgres, Auth, Realtime, RLS) · Vercel (London 
    3. `supabase/migrations/20261205000003_product_images.sql`: product photos storage
    4. `supabase/migrations/20261205000004_invoice_payment_signature.sql`: payment method, delivery time, signature
    5. `supabase/migrations/20261205000005_reports_expenses.sql`: product cost price, expenses (Reports-க்கு)
+   6. `supabase/migrations/20261206000006_stock.sql`: stock count, order-உடன் தானாக stock மாறுவது, low-stock alert
    6. `supabase/seed.sql`: HertsGas நிறுவனம், 21 products (இணையதள விலைகள்), website product IDs
 3. **Authentication → Users → Add user**: office admin-இன் email மற்றும் password-ஐ client தானே உள்ளிட வேண்டும்.
 4. அந்த user-ஐ owner ஆக்க SQL Editor-இல் ஓட்டவும் (email-ஐ மாற்றவும்):

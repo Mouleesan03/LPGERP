@@ -1,7 +1,6 @@
 'use server'
 import { revalidatePath } from 'next/cache'
-import { after } from 'next/server'
-import { completeWooOrder } from '@/lib/woo/client'
+import { syncOrderToWebsite } from '@/lib/woo/write'
 import { redirect } from 'next/navigation'
 import { z } from 'zod'
 import { requireAdmin, requireStaff } from '@/lib/auth'
@@ -11,17 +10,6 @@ import { MANUAL_METHODS, PAYMENT_METHODS } from '@/lib/payments'
 import { vatFromGross } from '@/lib/money'
 
 
-/** After the response: tell the website the order is done, and leave a note if that fails. */
-function syncDeliveredToWebsite(orgId: string, orderId: string) {
-  after(async () => {
-    const db = createAdminClient()
-    const { data: o } = await db.from('orders').select('woo_order_id, order_no').eq('org_id', orgId).eq('id', orderId).single()
-    if (!o?.woo_order_id) return
-    const r = await completeWooOrder(o.woo_order_id)
-    if (r.message === 'Write-back is off') return
-    await db.from('order_events').insert({ org_id: orgId, order_id: orderId, type: 'note', note: r.ok ? 'Marked Completed on the website' : `Could not mark Completed on the website: ${r.message}` })
-  })
-}
 
 const statusSchema = z.object({
   id: z.uuid(),
@@ -37,7 +25,7 @@ export async function setOrderStatus(form: FormData) {
   if (!cur || cur.status === p.status) return
   await supabase.from('orders').update({ status: p.status, ...(p.status === 'delivered' ? { delivered_at: new Date().toISOString() } : {}) }).eq('org_id', member.org.id).eq('id', p.id)
   await supabase.from('order_events').insert({ org_id: member.org.id, order_id: p.id, type: 'status', from_status: cur.status, to_status: p.status, note: p.note, actor_id: member.userId })
-  if (p.status === 'delivered') syncDeliveredToWebsite(member.org.id, p.id)
+  syncOrderToWebsite(member.org.id, member.org.settings, p.id, { delivered: p.status === 'delivered' })
   revalidatePath(`/orders/${p.id}`)
   revalidatePath('/', 'layout')
 }
@@ -91,7 +79,7 @@ export async function confirmDelivery(_prev: DeliveryState, form: FormData): Pro
   const note = d.not_present ? `Customer not present${d.note ? `: ${d.note}` : ''}` : `Signed by ${d.signed_name}`
   await supabase.from('order_events').insert({ org_id: member.org.id, order_id: d.id, type: 'status', from_status: cur.status, to_status: 'delivered', note, actor_id: member.userId })
   if (patch.payment_status) await supabase.from('order_events').insert({ org_id: member.org.id, order_id: d.id, type: 'payment', note: `Collected on delivery: ${PAYMENT_METHODS[d.collected]}`, actor_id: member.userId })
-  syncDeliveredToWebsite(member.org.id, d.id)
+  syncOrderToWebsite(member.org.id, member.org.settings, d.id, { delivered: true })
   revalidatePath(`/orders/${d.id}`)
   revalidatePath('/', 'layout')
   return { ok: true }
@@ -137,6 +125,7 @@ export async function updateOrderItems(_prev: ItemsState, form: FormData): Promi
   const total = lines.reduce((a, l) => a + l.line_total_pence, 0)
   const vat = lines.reduce((a, l) => a + vatFromGross(l.line_total_pence, l.vat_rate), 0)
 
+  const { data: before } = await supabase.from('order_items').select('product_id').eq('order_id', id.data).eq('org_id', orgId)
   const { error: delErr } = await supabase.from('order_items').delete().eq('order_id', id.data).eq('org_id', orgId)
   if (delErr) return { error: 'Could not save. Try again.' }
   const { error: insErr } = await supabase.from('order_items').insert(lines)
@@ -145,6 +134,7 @@ export async function updateOrderItems(_prev: ItemsState, form: FormData): Promi
   const fmt = (p: number) => `£${(p / 100).toFixed(2)}`
   const note = cur.total_pence !== total ? `Items changed: ${fmt(cur.total_pence)} → ${fmt(total)}${cur.payment_status === 'paid' ? ' (already paid: check refund or extra payment)' : ''}` : 'Items changed'
   await supabase.from('order_events').insert({ org_id: orgId, order_id: id.data, type: 'edited', note, actor_id: member.userId })
+  syncOrderToWebsite(orgId, member.org.settings, id.data, { productIds: (before ?? []).map((b) => b.product_id).filter(Boolean) as string[] })
   revalidatePath(`/orders/${id.data}`)
   revalidatePath('/', 'layout')
   return { ok: true }
@@ -157,9 +147,11 @@ export async function deleteOrder(form: FormData) {
   if (!id.success) return
   // Row security has no delete rule for these tables, so use the server key after the owner/admin check, always scoped to this business.
   const supabase = createAdminClient()
+  const { data: items } = await supabase.from('order_items').select('product_id').eq('org_id', member.org.id).eq('order_id', id.data)
   await supabase.from('notifications').delete().eq('org_id', member.org.id).eq('link', `/orders/${id.data}`)
   const { error } = await supabase.from('orders').delete().eq('org_id', member.org.id).eq('id', id.data)
   if (error) throw new Error('Could not delete the order.')
+  syncOrderToWebsite(member.org.id, member.org.settings, id.data, { productIds: (items ?? []).map((i) => i.product_id).filter(Boolean) as string[] })
   revalidatePath('/', 'layout')
   redirect('/orders?deleted=1')
 }

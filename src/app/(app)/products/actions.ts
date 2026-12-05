@@ -4,6 +4,8 @@ import { z } from 'zod'
 import { requireAdmin } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
 import { toPence } from '@/lib/money'
+import { pullProducts, pushProducts, writeBackOn } from '@/lib/woo/write'
+import { env } from '@/lib/env'
 import { compressedPhoto, fetchStoreProducts, isWebAddress, plainDescription, storeUrl } from '@/lib/woo/catalog'
 
 const money = z.string().trim().regex(/^£?\d{1,5}(\.\d{1,2})?$/, 'Enter a price like 73.00').transform(toPence)
@@ -22,6 +24,8 @@ const productSchema = z.object({
   woo_product_id: z.string().trim().max(20).transform((s) => (s ? Number(s) : null)).pipe(z.number().int().positive().nullable()),
   woo_variation_ids: ids,
   description: z.string().trim().max(600).default(''),
+  stock: z.string().trim().max(6).transform((v) => (v === '' ? null : Number(v))).pipe(z.number().int('Stock must be a whole number').min(0).max(99999).nullable()),
+  low_stock_at: z.coerce.number().int().min(0).max(9999),
   active: z.boolean(),
 })
 
@@ -33,7 +37,7 @@ export async function saveProduct(_prev: ProductState, form: FormData): Promise<
   const p = productSchema.safeParse({
     id: g('id') || undefined, name: g('name'), sku: g('sku'), category: g('category'), size_kg: g('size_kg'), price: g('price'),
     cylinder_charge: g('cylinder_charge') || '0', cost: g('cost') || '0', vat_rate: g('vat_rate'), woo_product_id: g('woo_product_id'), woo_variation_ids: g('woo_variation_ids'),
-    description: g('description'), active: form.get('active') === 'on',
+    description: g('description'), stock: g('stock'), low_stock_at: g('low_stock_at') || '5', active: form.get('active') === 'on',
   })
   if (!p.success) return { error: p.error.issues[0]?.message ?? 'Check the fields' }
   const d = p.data
@@ -41,6 +45,7 @@ export async function saveProduct(_prev: ProductState, form: FormData): Promise<
     name: d.name, sku: d.sku, category: d.category, size_kg: d.size_kg, is_cylinder: d.category !== 'accessory',
     price_pence: d.price, cost_pence: d.cost, cylinder_charge_pence: d.category === 'accessory' ? 0 : d.cylinder_charge, vat_rate: d.vat_rate,
     woo_product_id: d.woo_product_id, woo_variation_ids: d.woo_variation_ids, description: d.description, active: d.active,
+    stock_qty: d.stock, low_stock_at: d.low_stock_at,
   }
   const supabase = await createClient()
   let id = d.id
@@ -54,6 +59,10 @@ export async function saveProduct(_prev: ProductState, form: FormData): Promise<
   }
   revalidatePath('/products')
   revalidatePath('/orders/new')
+  if (d.woo_product_id && writeBackOn(member.org.settings)) {
+    const r = await pushProducts(member.org.id, [id])
+    if (r.errors.length) return { ok: true, id, error: `Saved here, but the website was not updated: ${r.errors[0]}` }
+  }
   return { ok: true, id }
 }
 
@@ -161,4 +170,23 @@ export async function importWebsiteProducts(replace: boolean): Promise<ImportSta
   revalidatePath('/products')
   revalidatePath('/orders/new')
   return { ok: true, photos, descriptions, missing }
+}
+
+export type StockSyncState = { ok?: boolean; message?: string } | undefined
+
+/** Copy prices and stock from the website into this app. */
+export async function pullFromWebsite(): Promise<StockSyncState> {
+  const member = await requireAdmin()
+  if (!env.wooConfigured()) return { ok: false, message: 'Add the WooCommerce keys first.' }
+  const r = await pullProducts(member.org.id)
+  revalidatePath('/products')
+  return { ok: !r.errors.length, message: `Checked ${r.checked} linked products: ${r.updated} updated from the website.${r.errors.length ? ` Problems: ${r.errors.slice(0, 2).join('; ')}` : ''}` }
+}
+
+/** Send every linked product's price and stock to the website. */
+export async function pushToWebsite(): Promise<StockSyncState> {
+  const member = await requireAdmin()
+  if (!writeBackOn(member.org.settings)) return { ok: false, message: 'Turn on "Update the website from here" in Settings → Website first.' }
+  const r = await pushProducts(member.org.id)
+  return { ok: !r.errors.length, message: `Sent ${r.sent} products to the website.${r.errors.length ? ` Problems: ${r.errors.slice(0, 2).join('; ')}` : ''}` }
 }

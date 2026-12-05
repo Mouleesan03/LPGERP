@@ -1,4 +1,5 @@
 'use server'
+import { syncOrderToWebsite } from '@/lib/woo/write'
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
@@ -129,6 +130,7 @@ export async function createOrder(_prev: OrderState, form: FormData): Promise<Or
     console.error('createOrder', e)
     return { error: 'Could not save the order. Please try again.' }
   }
+  syncOrderToWebsite(member.org.id, member.org.settings, orderId!)
   revalidatePath('/', 'layout')
   redirect(`/orders/${orderId}?created=1`)
 }

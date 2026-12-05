@@ -75,3 +75,14 @@ export async function simulateWebsiteOrder(): Promise<SyncState> {
   revalidatePath('/', 'layout')
   return { ok: r === 'created', message: r === 'created' ? `Website order #${wo.number} imported. Watch for the alert.` : `Result: ${r}` }
 }
+
+/** The switch that makes this app the control centre: prices, stock and completed orders go to the website. */
+export async function setWriteBack(form: FormData) {
+  const member = await requireAdmin()
+  const on = form.get('on') === '1'
+  const supabase = await createClient()
+  const { data: org } = await supabase.from('organizations').select('settings').eq('id', member.org.id).single()
+  const settings = { ...((org?.settings as Record<string, unknown>) ?? {}), woo_write_back: on }
+  await supabase.from('organizations').update({ settings }).eq('id', member.org.id)
+  revalidatePath('/', 'layout')
+}

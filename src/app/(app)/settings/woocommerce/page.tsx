@@ -6,7 +6,8 @@ import { formatDateTime, timeAgo } from '@/lib/dates'
 import { Icon } from '@/components/ui/icon'
 import { PageHead } from '@/components/ui/page-head'
 import { SyncButtons } from './sync-buttons'
-import { retryEvent } from './actions'
+import { retryEvent, setWriteBack } from './actions'
+import { writeBackOn } from '@/lib/woo/write'
 import { isDemo } from '@/lib/demo/flag'
 import { SettingsTabs } from '../settings-tabs'
 
@@ -22,6 +23,7 @@ export default async function WooSettingsPage() {
   const proto = h.get('x-forwarded-proto') ?? (host.startsWith('localhost') ? 'http' : 'https')
   const webhookUrl = `${proto}://${host}/api/webhooks/woocommerce?org=${member.org.slug}`
   const configured = env.wooConfigured()
+  const writeBack = writeBackOn(member.org.settings)
   const hasSecret = Boolean(process.env.WOO_WEBHOOK_SECRET)
 
   const [{ data: events }, { count: webCustomers }, { count: webOrders }] = await Promise.all([
@@ -60,6 +62,14 @@ export default async function WooSettingsPage() {
             ))}
           </ul>
           <SyncButtons demo={isDemo()} />
+          <form action={setWriteBack} className="mt-4 pt-4 border-t border-[#F1F1F2] flex items-center gap-3">
+            <input type="hidden" name="on" value={writeBack ? '0' : '1'} />
+            <span className="flex-1 min-w-0">
+              <span className="block text-sm font-semibold">Update the website from here</span>
+              <span className="cap">{writeBack ? 'On: prices and stock you set here go to the website, and orders delivered here are marked Completed there (WooCommerce emails the customer).' : 'Off: the website is only read. Turn on to manage prices, stock and order status from this app.'}</span>
+            </span>
+            <button className={writeBack ? 'btn2 !h-10 text-sm' : 'btn !h-10 text-sm'} disabled={!configured}>{writeBack ? 'Turn off' : 'Turn on'}</button>
+          </form>
         </section>
 
         <details className="card p-4 md:p-5 text-sm group">
