@@ -12,7 +12,11 @@ export const env = {
   supabasePublishableKey: () => process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || required('NEXT_PUBLIC_SUPABASE_ANON_KEY'),
   supabaseSecretKey: () => process.env.SUPABASE_SECRET_KEY || required('SUPABASE_SERVICE_ROLE_KEY'),
   defaultOrgSlug: () => process.env.DEFAULT_ORG_SLUG || 'hertsgas',
-  wooStoreUrl: () => required('WOO_STORE_URL').replace(/\/+$/, ''),
+  wooStoreUrl: () => {
+    const v = required('WOO_STORE_URL').trim().replace(/\/+$/, '')
+    if (!/^https?:\/\/[^\s/]+$/i.test(v)) throw new Error('WOO_STORE_URL must be one web address like https://hertsgas.co.uk')
+    return v
+  },
   wooConsumerKey: () => required('WOO_CONSUMER_KEY'),
   wooConsumerSecret: () => required('WOO_CONSUMER_SECRET'),
   wooWebhookSecret: () => required('WOO_WEBHOOK_SECRET'),

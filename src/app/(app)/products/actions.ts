@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { requireAdmin } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
 import { toPence } from '@/lib/money'
-import { compressedPhoto, fetchStoreProducts, plainDescription, storeUrl } from '@/lib/woo/catalog'
+import { compressedPhoto, fetchStoreProducts, isWebAddress, plainDescription, storeUrl } from '@/lib/woo/catalog'
 
 const money = z.string().trim().regex(/^£?\d{1,5}(\.\d{1,2})?$/, 'Enter a price like 73.00').transform(toPence)
 const ids = z.string().trim().max(400).transform((s) => s.split(/[\s,]+/).filter(Boolean).map(Number)).pipe(z.array(z.number().int().positive()).max(40))
@@ -124,8 +124,9 @@ export async function importWebsiteProducts(replace: boolean): Promise<ImportSta
   const member = await requireAdmin()
   const base = storeUrl()
   if (!base) return { error: 'Add WOO_STORE_URL first (Settings → Website).' }
+  if (!isWebAddress(base)) return { error: 'WOO_STORE_URL in Vercel is not one web address. Set it to just https://hertsgas.co.uk and redeploy.' }
   let store
-  try { store = await fetchStoreProducts(base) } catch (e) { return { error: `Could not read the website: ${(e as Error).message}` } }
+  try { store = await fetchStoreProducts(base) } catch (e) { console.error('Website import failed', e); return { error: 'Could not read the website. Check it is online and try again.' } }
 
   const supabase = await createClient()
   const { data } = await supabase.from('products').select('id, name, image_url, description, woo_product_id, woo_variation_ids').eq('org_id', member.org.id)

@@ -5,8 +5,13 @@ import { isDemo } from '@/lib/demo/flag'
 /** One product as the public WooCommerce Store API lists it (no API keys needed). */
 export type StoreProduct = { id: number; name: string; short_description: string; description: string; images: { src: string }[]; variations?: { id: number }[] }
 
+/** A single https web address, or '' when not set. Anything else (e.g. several pasted lines) is treated as invalid. */
+export function isWebAddress(v: string) {
+  return /^https?:\/\/[^\s/]+(\/[^\s]*)?$/i.test(v)
+}
+
 export function storeUrl() {
-  const url = process.env.WOO_STORE_URL || (isDemo() ? 'https://hertsgas.co.uk' : '')
+  const url = (process.env.WOO_STORE_URL || (isDemo() ? 'https://hertsgas.co.uk' : '')).trim()
   return url.replace(/\/+$/, '')
 }
 
