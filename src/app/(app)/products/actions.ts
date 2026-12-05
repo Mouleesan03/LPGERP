@@ -126,7 +126,9 @@ export async function importWebsiteProducts(replace: boolean): Promise<ImportSta
   if (!base) return { error: 'Add WOO_STORE_URL first (Settings → Website).' }
   if (!isWebAddress(base)) return { error: 'WOO_STORE_URL in Vercel is not one web address. Set it to just https://hertsgas.co.uk and redeploy.' }
   let store
-  try { store = await fetchStoreProducts(base) } catch (e) { console.error('Website import failed', e); return { error: 'Could not read the website. Check it is online and try again.' } }
+  try { store = await fetchStoreProducts(base) } catch (e) { console.error('Website import failed', e); const m = e instanceof Error ? e.message : ''
+    const why = /^Website returned (\d{3})$/.test(m) ? ` (${m}${/^Website returned (403|429|503)$/.test(m) ? ', the website firewall may be blocking the server' : ''})` : e instanceof Error && e.name === 'TimeoutError' ? ' (it took too long to answer)' : ''
+    return { error: `Could not read the website${why}. Check it is online and try again.` } }
 
   const supabase = await createClient()
   const { data } = await supabase.from('products').select('id, name, image_url, description, woo_product_id, woo_variation_ids').eq('org_id', member.org.id)

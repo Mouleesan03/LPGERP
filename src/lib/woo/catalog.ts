@@ -18,7 +18,7 @@ export function storeUrl() {
 export async function fetchStoreProducts(base: string): Promise<StoreProduct[]> {
   const out: StoreProduct[] = []
   for (let page = 1; page <= 5; page++) {
-    const res = await fetch(`${base}/wp-json/wc/store/v1/products?per_page=100&page=${page}`, { cache: 'no-store', signal: AbortSignal.timeout(20000), headers: { Accept: 'application/json' } })
+    const res = await fetch(`${base}/wp-json/wc/store/v1/products?per_page=100&page=${page}`, { cache: 'no-store', signal: AbortSignal.timeout(20000), headers: { Accept: 'application/json', 'User-Agent': 'HertsGas-ERP/1.0 (+https://hertsgas-erp.vercel.app)' } })
     if (!res.ok) throw new Error(`Website returned ${res.status}`)
     const batch = (await res.json()) as StoreProduct[]
     out.push(...batch)
