@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { requireAdmin } from '@/lib/auth'
 import { env } from '@/lib/env'
 import { pingStore } from '@/lib/woo/client'
-import { importAllCustomers, processEvent, reconcile } from '@/lib/woo/sync'
+import { importAllCustomers, importOrderHistoryPage, processEvent, reconcile } from '@/lib/woo/sync'
 import { createClient } from '@/lib/supabase/server'
 
 export type SyncState = { ok?: boolean; message?: string } | undefined
@@ -34,6 +34,21 @@ export async function importCustomers(): Promise<SyncState> {
     return { ok: true, message: `Imported ${r.total} website customers: ${r.created} new, ${r.updated} matched to existing.` }
   } catch (e) {
     return { ok: false, message: `Import stopped: ${(e as Error).message}` }
+  }
+}
+
+export type HistoryStep = { ok: boolean; message?: string; fetched?: number; created?: number; skipped?: number; errors?: string[]; more?: boolean }
+
+/** One page of past website orders. The button calls this again and again until `more` is false. */
+export async function importHistoryPage(page: number): Promise<HistoryStep> {
+  const member = await requireAdmin()
+  if (!env.wooConfigured()) return notConfigured
+  if (!Number.isInteger(page) || page < 1 || page > 500) return { ok: false, message: 'Bad page' }
+  try {
+    const r = await importOrderHistoryPage(member.org.id, page)
+    return { ok: true, ...r }
+  } catch (e) {
+    return { ok: false, message: `Import stopped on page ${page}: ${(e as Error).message}` }
   }
 }
 

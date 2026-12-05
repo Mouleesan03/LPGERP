@@ -36,6 +36,12 @@ export async function fetchOrdersModifiedSince(sinceIso: string, maxPages = 10):
   return out
 }
 
+/** One page of past orders, oldest first, for the one-off history import. */
+export async function fetchOrderHistoryPage(page: number, perPage = 40): Promise<{ orders: WooOrder[]; more: boolean }> {
+  const orders = await wooGet<WooOrder[]>('orders', { status: 'completed,processing,on-hold', per_page: perPage, page, orderby: 'date', order: 'asc', dates_are_gmt: 'true' })
+  return { orders, more: orders.length === perPage }
+}
+
 export async function fetchCustomers(maxPages = 20): Promise<WooCustomer[]> {
   const out: WooCustomer[] = []
   for (let page = 1; page <= maxPages; page++) {

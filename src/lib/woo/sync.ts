@@ -6,7 +6,7 @@ import { formatPostcode, lookupPostcode } from '@/lib/postcode'
 import { suggestedDeliveryDate } from '@/lib/dates'
 import { toPence } from '@/lib/money'
 import type { OrgSettings } from '@/lib/auth'
-import { fetchCustomers, fetchOrdersModifiedSince } from './client'
+import { fetchCustomers, fetchOrderHistoryPage, fetchOrdersModifiedSince } from './client'
 import type { WooAddress, WooCustomer, WooLineItem, WooOrder } from './types'
 
 type Db = SupabaseClient
@@ -158,9 +158,18 @@ export function deliverySlotFromMeta(order: WooOrder): string {
   return ''
 }
 
+const PRODUCT_COLS = 'id, name, price_pence, cylinder_charge_pence, vat_rate, is_cylinder, woo_product_id, woo_variation_ids'
 type ProductRow = { id: string; name: string; price_pence: number; cylinder_charge_pence: number; vat_rate: number; is_cylinder: boolean; woo_product_id: number | null; woo_variation_ids: number[] }
 
-export async function processWooOrder(db: Db, orgId: string, wo: WooOrder): Promise<Result> {
+type ImportOpts = {
+  /** One-off history import: completed website orders come in as delivered, without alerts. */
+  history?: boolean
+  products?: ProductRow[]
+}
+
+const gmt = (v: string | null | undefined) => (v ? new Date(v + 'Z') : null)
+
+export async function processWooOrder(db: Db, orgId: string, wo: WooOrder, opts: ImportOpts = {}): Promise<Result> {
   if (!wo?.id) return 'skipped'
   const { data: existing } = await db.from('orders').select('id, status, payment_status').eq('org_id', orgId).eq('woo_order_id', wo.id).maybeSingle()
   const paidOnline = Boolean(wo.date_paid_gmt) && !UNPAID_METHODS.has(wo.payment_method)
@@ -179,7 +188,10 @@ export async function processWooOrder(db: Db, orgId: string, wo: WooOrder): Prom
     return 'unchanged'
   }
 
-  if (!IMPORT_STATUSES.has(wo.status)) return 'skipped'
+  // History: completed → delivered. Open orders only if recent; old "processing" ones were usually never closed on the website.
+  const done = opts.history && wo.status === 'completed'
+  if (!done && !IMPORT_STATUSES.has(wo.status)) return 'skipped'
+  if (opts.history && !done && Date.now() - (gmt(wo.date_created_gmt)?.getTime() ?? 0) > 30 * 86400000) return 'skipped'
 
   const org = await getOrg(db, orgId)
   const ship = wo.shipping?.address_1 ? { ...wo.shipping, phone: wo.shipping.phone || wo.billing.phone } : wo.billing
@@ -189,7 +201,7 @@ export async function processWooOrder(db: Db, orgId: string, wo: WooOrder): Prom
   })
 
   // match Woo products to our catalogue
-  const { data: products } = await db.from('products').select('id, name, price_pence, cylinder_charge_pence, vat_rate, is_cylinder, woo_product_id, woo_variation_ids').eq('org_id', orgId)
+  const products = opts.products ?? (await db.from('products').select(PRODUCT_COLS).eq('org_id', orgId)).data
   const byWoo = (li: WooLineItem) =>
     (products as ProductRow[] | null)?.find((p) => (li.variation_id && p.woo_variation_ids?.includes(li.variation_id)) || p.woo_product_id === li.product_id) ?? null
 
@@ -212,19 +224,23 @@ export async function processWooOrder(db: Db, orgId: string, wo: WooOrder): Prom
   const total = toPence(wo.total)
   const vat = toPence(wo.total_tax)
   const s = org.settings
-  const deliveryDate = requestedDateFromMeta(wo) ?? suggestedDeliveryDate({ now: new Date(wo.date_created_gmt + 'Z'), timezone: s.timezone, cutoff: s.cutoff, workingDays: s.working_days })
+  const finished = done ? (gmt(wo.date_completed_gmt) ?? gmt(wo.date_paid_gmt) ?? gmt(wo.date_created_gmt)!) : null
+  const deliveryDate = finished ? finished.toISOString().slice(0, 10) : requestedDateFromMeta(wo) ?? suggestedDeliveryDate({ now: new Date(wo.date_created_gmt + 'Z'), timezone: s.timezone, cutoff: s.cutoff, workingDays: s.working_days })
   const notes = [wo.customer_note?.trim(), shippingGross ? `Website delivery charge £${(shippingGross / 100).toFixed(2)}` : '', ]
     .filter(Boolean).join('\n')
 
   const { data: order, error } = await db.from('orders').insert({
     org_id: orgId, customer_id: customerId, address_id: addressId,
     delivery_address: { name: `${ship.first_name} ${ship.last_name}`.trim(), company: ship.company, line1: ship.address_1, line2: ship.address_2, town: ship.city, county: ship.state, postcode: formatPostcode(ship.postcode || '') },
-    source: 'woocommerce', woo_order_id: wo.id, woo_order_number: wo.number,
+    // History rows go in as 'manual' and are switched to 'woocommerce' below, so the new-order alert trigger stays quiet.
+    source: opts.history ? 'manual' : 'woocommerce', woo_order_id: wo.id, woo_order_number: wo.number,
     payment_plan: paidOnline ? 'prepaid' : wo.payment_method === 'bacs' ? 'prepaid' : 'driver_collects',
-    payment_status: paidOnline ? 'paid' : 'unpaid',
+    // A completed website order was delivered and settled before the ERP existed.
+    payment_status: paidOnline || done ? 'paid' : 'unpaid',
+    ...(done ? { status: 'delivered', delivered_at: finished!.toISOString() } : {}),
     delivery_date: deliveryDate, delivery_notes: notes, delivery_slot: deliverySlotFromMeta(wo),
     payment_method: wo.payment_method ?? '', payment_method_title: wo.payment_method_title ?? '',
-    paid_at: paidOnline && wo.date_paid_gmt ? new Date(wo.date_paid_gmt + 'Z').toISOString() : null,
+    paid_at: paidOnline && wo.date_paid_gmt ? new Date(wo.date_paid_gmt + 'Z').toISOString() : done ? (gmt(wo.date_paid_gmt) ?? finished!).toISOString() : null,
     subtotal_pence: total - vat, vat_pence: vat, total_pence: total, has_unmapped_items: unmapped > 0,
   }).select('id, order_no').single()
 
@@ -237,8 +253,9 @@ export async function processWooOrder(db: Db, orgId: string, wo: WooOrder): Prom
     const { error: itemErr } = await db.from('order_items').insert(items.map((i) => ({ ...i, order_id: order.id })))
     if (itemErr) throw itemErr
   }
-  await db.from('order_events').insert({ org_id: orgId, order_id: order.id, type: 'created', to_status: 'received', note: `Imported from website order #${wo.number}` })
-  if (unmapped) {
+  if (opts.history) await db.from('orders').update({ source: 'woocommerce' }).eq('id', order.id)
+  await db.from('order_events').insert({ org_id: orgId, order_id: order.id, type: 'created', to_status: done ? 'delivered' : 'received', note: `Imported from website order #${wo.number}${done ? ' (history)' : ''}` })
+  if (unmapped && !opts.history) {
     await db.from('notifications').insert({
       org_id: orgId, type: 'unmapped_product', title: `${order.order_no}: ${unmapped} product(s) not linked`,
       body: 'Link the website product in Products so prices and cylinder rules apply.', link: `/orders/${order.id}`,
@@ -316,4 +333,22 @@ export async function importAllCustomers(orgId: string) {
     if (r === 'created') created++; else if (r === 'updated') updated++
   }
   return { total: customers.length, created, updated }
+}
+
+/** One-off, page by page (the screen keeps calling until done): bring past website orders and their guest customers across. */
+export async function importOrderHistoryPage(orgId: string, page: number) {
+  const db = createAdminClient()
+  const { orders, more } = await fetchOrderHistoryPage(page)
+  const { data: products } = await db.from('products').select(PRODUCT_COLS).eq('org_id', orgId)
+  let created = 0, skipped = 0
+  const errors: string[] = []
+  for (const o of orders) {
+    try {
+      const r = await processWooOrder(db, orgId, o, { history: true, products: (products ?? []) as ProductRow[] })
+      if (r === 'created') created++; else skipped++
+    } catch (e) {
+      errors.push(`#${o.number}: ${(e as Error).message}`)
+    }
+  }
+  return { fetched: orders.length, created, skipped, errors, more }
 }
