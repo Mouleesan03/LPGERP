@@ -74,7 +74,7 @@ WooCommerce → Settings → Advanced → Webhooks → Add webhook. கீழே
 ### Sync எப்படி வேலை செய்கிறது
 
 - Website-இல் order வந்தவுடன் webhook (signature சரிபார்க்கப்படும்) வழியாக order உருவாகும். Customer தானாக email அல்லது phone மூலம் பொருத்தப்படுவார்; duplicate வராது. உடனே Realtime alert வரும்.
-- Webhook தவறினால், ஒவ்வொரு 15 நிமிடத்துக்கும் cron (`vercel.json`) மாற்றப்பட்ட orders-ஐ இழுக்கும்.
+- Webhook தவறினால், cron (`vercel.json`) தினமும் காலை 6 மணிக்கு (UTC) மாற்றப்பட்ட orders-ஐ இழுக்கும். Pro plan எடுத்தால் schedule-ஐ `*/15 * * * *` ஆக மாற்றலாம். Settings → Website-இல் "Sync now" பட்டனும் உண்டு.
 - `processing` / `on-hold` நிலையில் உள்ள orders மட்டும் import ஆகும். Website-இல் cancel அல்லது refund ஆனால் இங்கும் cancel ஆகும்.
 - Exchange அல்லது new cylinder (+£50) விவரம் order meta-வில் இருந்து படிக்கப்படும். Delivery date: 2 PM cut-off விதி (UK நேரம், Mon–Fri).
 

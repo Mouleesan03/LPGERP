@@ -8,8 +8,9 @@ function required(name: string): string {
 
 export const env = {
   supabaseUrl: () => required('NEXT_PUBLIC_SUPABASE_URL'),
-  supabasePublishableKey: () => required('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY'),
-  supabaseSecretKey: () => required('SUPABASE_SECRET_KEY'),
+  // The Vercel ↔ Supabase integration names these ANON_KEY / SERVICE_ROLE_KEY; either works.
+  supabasePublishableKey: () => process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || required('NEXT_PUBLIC_SUPABASE_ANON_KEY'),
+  supabaseSecretKey: () => process.env.SUPABASE_SECRET_KEY || required('SUPABASE_SERVICE_ROLE_KEY'),
   defaultOrgSlug: () => process.env.DEFAULT_ORG_SLUG || 'hertsgas',
   wooStoreUrl: () => required('WOO_STORE_URL').replace(/\/+$/, ''),
   wooConsumerKey: () => required('WOO_CONSUMER_KEY'),

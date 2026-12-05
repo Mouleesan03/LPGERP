@@ -13,7 +13,7 @@ function authorised(request: Request) {
   return given.length === expected.length && timingSafeEqual(given, expected)
 }
 
-/** Vercel Cron (see vercel.json): every 15 minutes, for every business. */
+/** Vercel Cron (see vercel.json): daily on Hobby (every 15 min possible on Pro), for every business. Webhooks do the real-time work. */
 export async function GET(request: Request) {
   if (!authorised(request)) return NextResponse.json({ error: 'unauthorised' }, { status: 401 })
   if (!env.wooConfigured()) return NextResponse.json({ ok: true, skipped: 'woo not configured' })
