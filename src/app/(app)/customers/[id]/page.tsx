@@ -45,7 +45,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
         badges={c.source === 'woocommerce' ? <SourceBadge source="woocommerce" /> : null}
         sub={<>{c.customer_no}{c.phone ? <> · {c.phone}</> : null}</>}
         actions={<>
-          {c.phone ? <a href={`tel:${c.phone}`} className="btn2 ib sm:!w-auto sm:!px-3.5 sm:!rounded-xl" aria-label={`Call ${name}`}><Icon name="phone" size={18} /><span className="hidden sm:inline">Call</span></a> : null}
+          {c.phone ? <a href={`tel:${c.phone}`} className="btn2 ib ibl" aria-label={`Call ${name}`}><Icon name="phone" size={18} /><span className="hidden sm:inline">Call</span></a> : null}
           {member.role === 'owner' || member.role === 'admin' ? <DeleteCustomer id={c.id} name={name} /> : null}
           <Link href={`/orders/new?customer=${c.id}`} className="btn !px-3.5"><Icon name="plus" size={18} />Order</Link>
         </>} />

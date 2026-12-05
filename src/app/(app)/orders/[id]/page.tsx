@@ -71,7 +71,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
         sub={<>{formatDateTime(o.created_at, tz)}{o.woo_order_number ? <> · Web #{o.woo_order_number}</> : null}</>}
         actions={<>
           {o.customers?.phone ? <a href={`tel:${o.customers.phone}`} className="btn2 ib md:hidden" aria-label={`Call ${name}`}><Icon name="phone" size={18} /></a> : null}
-          {o.woo_order_id && storeUrl && env.wooConfigured() ? <a className="btn2 ib sm:!w-auto sm:!px-3.5 sm:!rounded-xl" href={`${storeUrl.replace(/\/$/, '')}/wp-admin/post.php?post=${o.woo_order_id}&action=edit`} target="_blank" rel="noopener noreferrer" aria-label="Open in WooCommerce"><Icon name="globe" size={18} /><span className="hidden sm:inline">WooCommerce</span></a> : null}
+          {o.woo_order_id && storeUrl && env.wooConfigured() ? <a className="btn2 ib ibl" href={`${storeUrl.replace(/\/$/, '')}/wp-admin/post.php?post=${o.woo_order_id}&action=edit`} target="_blank" rel="noopener noreferrer" aria-label="Open in WooCommerce"><Icon name="globe" size={18} /><span className="hidden sm:inline">WooCommerce</span></a> : null}
           {member.role === 'owner' || member.role === 'admin' ? (
             <form action={deleteOrder}><input type="hidden" name="id" value={o.id} />
               <ConfirmButton className="btn2 ib" title={`Delete ${o.order_no}?`} confirmLabel="Delete" message={`The order, its items and its history will be removed. It will no longer count in Reports. This cannot be undone.${o.woo_order_id ? ' If it is still open on the website, the next sync may bring it back.' : ''}`}>
@@ -113,13 +113,13 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
 
           <section className="card p-4 md:p-5">
             <h2 className="h2 mb-3">Delivery</h2>
-            <form action={updateOrderDetails} className="grid gap-3 grid-cols-2 lg:grid-cols-[170px_200px_1fr_auto] items-end">
+            <form action={updateOrderDetails} className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-[170px_230px_minmax(0,1fr)_auto] items-end">
               <input type="hidden" name="id" value={o.id} />
               <label><span className="lbl">Date</span><input className="inp" type="date" name="delivery_date" defaultValue={o.delivery_date ?? ''} required /></label>
               <label><span className="lbl flex items-center gap-1">Time{o.source === 'woocommerce' && o.delivery_slot ? <Icon name="globe" size={13} className="text-[#6941C6]" /> : null}</span><input className="inp" name="delivery_slot" list="slots" defaultValue={o.delivery_slot ?? ''} maxLength={80} placeholder="Any time" /></label>
               <datalist id="slots">{DELIVERY_SLOTS.map((t) => <option key={t} value={t} />)}</datalist>
-              <label className="col-span-2 lg:col-span-1"><span className="lbl">Notes for the driver</span><input className="inp" name="delivery_notes" defaultValue={o.delivery_notes} maxLength={1000} /></label>
-              <SubmitButton className="btn2 col-span-2 lg:col-span-1">Save</SubmitButton>
+              <label className="sm:col-span-2 lg:col-span-1"><span className="lbl">Notes for the driver</span><input className="inp" name="delivery_notes" defaultValue={o.delivery_notes} maxLength={1000} /></label>
+              <SubmitButton className="btn2 sm:col-span-2 lg:col-span-1">Save</SubmitButton>
             </form>
           </section>
 

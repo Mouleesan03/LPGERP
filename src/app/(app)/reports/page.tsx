@@ -40,7 +40,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
           <h1 className="h1">Reports</h1>
           <p className="sub mt-1 truncate">{rangeLabel(r.cur)}{comparable ? <span className="hidden sm:inline"> · compared with the {meta.long.toLowerCase().replace('last', 'previous').replace('this', 'previous')}</span> : null}</p>
         </div>
-        <a href={`/reports/export?period=${period}`} className="btn2 ib sm:!w-auto sm:!px-3.5 sm:!rounded-xl" aria-label="Download CSV" download><Icon name="download" size={18} /><span className="hidden sm:inline">Export</span></a>
+        <a href={`/reports/export?period=${period}`} className="btn2 ib ibl" aria-label="Download CSV" download><Icon name="download" size={18} /><span className="hidden sm:inline">Export</span></a>
       </header>
 
       <nav className="seg w-full sm:w-auto !flex sm:!inline-flex [&>*]:flex-1 sm:[&>*]:flex-none [&>*]:justify-center mb-4" aria-label="Period">
