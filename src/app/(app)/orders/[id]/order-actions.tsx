@@ -1,0 +1,235 @@
+'use client'
+import { useActionState, useEffect, useRef, useState, useSyncExternalStore, useTransition } from 'react'
+import { Icon } from '@/components/ui/icon'
+import { Modal } from '@/components/ui/modal'
+import { MANUAL_METHODS, PAYMENT_METHODS } from '@/lib/payments'
+import { confirmDelivery, markPaid, type DeliveryState } from './actions'
+
+const gbp = (p: number) => new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }).format(p / 100)
+
+// ───────────────────────── Signature pad ─────────────────────────
+
+/** Finger / Apple Pencil / mouse signature. Smooth strokes, crisp on Retina, exports a small PNG. */
+function SignaturePad({ onChange }: { onChange: (dataUrl: string) => void }) {
+  const ref = useRef<HTMLCanvasElement>(null)
+  const drawing = useRef(false)
+  const last = useRef<{ x: number; y: number } | null>(null)
+  const [hasInk, setHasInk] = useState(false)
+
+  useEffect(() => {
+    const c = ref.current!
+    const fit = () => {
+      const r = c.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 3)
+      c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr)
+      const ctx = c.getContext('2d')!
+      ctx.scale(dpr, dpr); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#111827'
+    }
+    fit()
+    const ro = new ResizeObserver(() => { fit(); setHasInk(false); onChange('') })
+    ro.observe(c)
+    return () => ro.disconnect()
+  }, [onChange])
+
+  const pos = (e: PointerEvent | React.PointerEvent) => { const r = ref.current!.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top } }
+  const exportPng = () => {
+    // downscale to 600px wide: 10–40 KB, plenty for an invoice
+    const c = ref.current!, out = document.createElement('canvas')
+    out.width = 600; out.height = Math.round((600 * c.height) / c.width)
+    out.getContext('2d')!.drawImage(c, 0, 0, out.width, out.height)
+    onChange(out.toDataURL('image/png'))
+  }
+  const down = (e: React.PointerEvent) => {
+    e.preventDefault(); ref.current!.setPointerCapture(e.pointerId)
+    drawing.current = true; last.current = pos(e)
+    const ctx = ref.current!.getContext('2d')!, p = last.current
+    ctx.beginPath(); ctx.arc(p.x, p.y, 1.2, 0, Math.PI * 2); ctx.fillStyle = '#111827'; ctx.fill()
+  }
+  const move = (e: React.PointerEvent) => {
+    if (!drawing.current || !last.current) return
+    const ctx = ref.current!.getContext('2d')!
+    const co = e.nativeEvent.getCoalescedEvents?.() ?? []
+    const events = co.length ? co : [e.nativeEvent]
+    for (const ev of events) {
+      const p = pos(ev), l = last.current!
+      const mid = { x: (l.x + p.x) / 2, y: (l.y + p.y) / 2 }
+      ctx.lineWidth = ev.pointerType === 'pen' && ev.pressure ? 1.4 + ev.pressure * 2.4 : 2.6
+      ctx.beginPath(); ctx.moveTo(l.x, l.y); ctx.quadraticCurveTo(l.x, l.y, mid.x, mid.y); ctx.lineTo(p.x, p.y); ctx.stroke()
+      last.current = p
+    }
+    if (!hasInk) setHasInk(true)
+  }
+  const up = () => { if (drawing.current) { drawing.current = false; last.current = null; setHasInk(true); exportPng() } }
+  const clear = () => {
+    const c = ref.current!, ctx = c.getContext('2d')!
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, c.width, c.height); ctx.restore()
+    setHasInk(false); onChange('')
+  }
+
+  return (
+    <div className="relative rounded-2xl border border-[#E5E5E5] bg-white overflow-hidden">
+      <canvas ref={ref} aria-label="Signature pad: sign with your finger or a stylus" role="img"
+        className="block w-full h-[190px] md:h-[220px] touch-none cursor-crosshair"
+        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={up} />
+      <div className="pointer-events-none absolute left-5 right-5 bottom-11 border-b border-dashed border-[#D4D4D4]" />
+      <span className="pointer-events-none absolute left-5 bottom-4 text-[12px] text-[#A3A3A3]">{hasInk ? '' : '✕  Sign here'}</span>
+      {hasInk ? <button type="button" onClick={clear} className="absolute right-2 top-2 btn2 !h-9 !px-3 text-sm">Clear</button> : null}
+    </div>
+  )
+}
+
+// ───────────────────────── Confirm delivery ─────────────────────────
+
+export function DeliverButton({ id, orderNo, customer, signer, address, items, total, collect }: {
+  id: string; orderNo: string; customer: string; signer: string; address: string; items: string[]; total: number; collect: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const [sig, setSig] = useState('')
+  const [notPresent, setNotPresent] = useState(false)
+  const [name, setName] = useState(signer)
+  const [collected, setCollected] = useState<string>('')
+  const [state, action, pending] = useActionState<DeliveryState, FormData>(async (prev, fd) => {
+    const r = await confirmDelivery(prev, fd)
+    if (r?.ok) setOpen(false)
+    return r
+  }, undefined)
+  const missing = !notPresent && !sig ? 'Needs signature' : !notPresent && !name.trim() ? 'Add name' : collect && !collected ? 'Choose payment' : ''
+
+  return (
+    <>
+      <button type="button" className="btn w-full" onClick={() => setOpen(true)}><Icon name="pen" size={18} />Mark delivered</button>
+      <Modal open={open} onClose={() => !pending && setOpen(false)} size="md" title="Confirm delivery" subtitle={`${orderNo} · ${customer}`}
+        footer={<>
+          {state?.error ? <span role="alert" className="text-sm text-[#B42318] w-full md:flex-1">{state.error}</span> : missing ? <span className="cap w-full md:flex-1">{missing}</span> : <span className="hidden md:block md:flex-1" />}
+          <button type="button" className="btn2 flex-1 md:flex-none" onClick={() => setOpen(false)} disabled={pending}>Cancel</button>
+          <button form={`deliver-${id}`} className="btn flex-1 md:flex-none md:min-w-[170px]" disabled={pending || !!missing}><Icon name="check" size={18} />{pending ? 'Saving…' : 'Confirm delivery'}</button>
+        </>}>
+        <form id={`deliver-${id}`} action={action} className="flex flex-col gap-4">
+          <input type="hidden" name="id" value={id} />
+          <input type="hidden" name="signature" value={notPresent ? '' : sig} />
+          <input type="hidden" name="collected" value={collected === 'none' ? '' : collected} />
+
+          <div className="rounded-2xl bg-[#FAFAFA] border border-[#F1F1F2] p-3.5 text-sm">
+            <div className="flex items-start gap-2.5"><Icon name="pin" size={17} className="text-[#737373] mt-0.5 flex-none" /><span>{address}</span></div>
+            <ul className="mt-2 pl-[27px] text-[#525252]">{items.map((i) => <li key={i}>{i}</li>)}</ul>
+          </div>
+
+          {collect ? (
+            <fieldset>
+              <legend className="lbl">Paid {gbp(total)}?</legend>
+              <div className="seg w-full !grid grid-cols-3 [&>*]:justify-center" role="radiogroup" aria-label="Payment collected">
+                {[['cash', 'Cash'], ['card', 'Card'], ['none', 'Not paid']].map(([v, l]) => <button key={v} type="button" role="radio" aria-checked={collected === v} onClick={() => setCollected(v)}>{l}</button>)}
+              </div>
+            </fieldset>
+          ) : null}
+
+          {!notPresent ? (
+            <>
+              <div>
+                <span className="lbl">Signature</span>
+                <SignaturePad onChange={setSig} />
+              </div>
+              <label><span className="lbl">Received by</span><input className="inp" name="signed_name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" placeholder="Name" /></label>
+            </>
+          ) : (
+            <label><span className="lbl">Left where?</span><input className="inp" name="note" placeholder="e.g. Side gate" maxLength={300} /></label>
+          )}
+          <label className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#FAFAFA] border border-[#F1F1F2] cursor-pointer">
+            <span className="text-sm font-semibold">Customer not in</span>
+            <input type="checkbox" name="not_present" checked={notPresent} onChange={(e) => setNotPresent(e.target.checked)} className="w-5 h-5 accent-[#C2410C]" />
+          </label>
+        </form>
+      </Modal>
+    </>
+  )
+}
+
+// ───────────────────────── Record payment ─────────────────────────
+
+export function MarkPaidButton({ id, total }: { id: string; total: number }) {
+  const [open, setOpen] = useState(false)
+  const [method, setMethod] = useState<string>('cash')
+  const [pending, start] = useTransition()
+  return (
+    <>
+      <button type="button" className="btn2 text-sm" onClick={() => setOpen(true)}>Mark paid</button>
+      <Modal open={open} onClose={() => !pending && setOpen(false)} size="sm" title="Record payment" subtitle={gbp(total)}
+        footer={<>
+          <button type="button" className="btn2 flex-1" onClick={() => setOpen(false)}>Cancel</button>
+          <button form={`paid-${id}`} className="btn flex-1" disabled={pending}>{pending ? 'Saving…' : 'Save payment'}</button>
+        </>}>
+        <form id={`paid-${id}`} onSubmit={(e) => { e.preventDefault(); const fd = new FormData(e.currentTarget); start(async () => { await markPaid(fd); setOpen(false) }) }}>
+          <input type="hidden" name="id" value={id} />
+          <input type="hidden" name="method" value={method} />
+          
+          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Payment method">
+            {MANUAL_METHODS.map((m) => (
+              <button key={m} type="button" role="radio" aria-checked={method === m} onClick={() => setMethod(m)}
+                className={`h-14 rounded-2xl border text-sm font-semibold flex items-center justify-center gap-2 ${method === m ? 'border-[#C2410C] bg-[#FFF7ED] text-[#9A3412] ring-2 ring-[#C2410C]/15' : 'border-[#E5E5E5] bg-white'}`}>
+                {PAYMENT_METHODS[m]}
+              </button>
+            ))}
+          </div>
+        </form>
+      </Modal>
+    </>
+  )
+}
+
+// ───────────────────────── Invoice: view, share by WhatsApp / email ─────────────────────────
+
+const subscribe = () => () => {}
+const canShareFiles = () => typeof navigator !== 'undefined' && !!navigator.canShare && navigator.canShare({ files: [new File([''], 'x.pdf', { type: 'application/pdf' })] })
+
+/** UK numbers → WhatsApp's international format (07700 900101 → 447700900101). */
+function waNumber(phone: string) {
+  const d = phone.replace(/\D/g, '')
+  if (d.startsWith('44')) return d
+  if (d.startsWith('0')) return `44${d.slice(1)}`
+  return d
+}
+
+export function InvoiceShare({ id, orderNo, title, firstName, total, phone, email, publicUrl, business, fixVat }: {
+  id: string; orderNo: string; title: string; firstName: string; total: number; phone: string; email: string; publicUrl: string; business: string; fixVat?: boolean
+}) {
+  const shareFiles = useSyncExternalStore(subscribe, canShareFiles, () => false)
+  const [busy, setBusy] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const pdfUrl = `/api/invoices/${id}`
+  const doc = title.toLowerCase()
+  const msg = `Hi ${firstName || 'there'}, thank you for your order with ${business}. Here is your ${doc} ${orderNo} for ${gbp(total)}:\n${publicUrl}`
+  const wa = `https://wa.me/${phone ? waNumber(phone) : ''}?text=${encodeURIComponent(msg)}`
+  const mail = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(`${title} ${orderNo} from ${business}`)}&body=${encodeURIComponent(`${msg}\n\nThank you,\n${business}`)}`
+
+  const sharePdf = async () => {
+    setBusy(true)
+    try {
+      const blob = await (await fetch(pdfUrl)).blob()
+      const file = new File([blob], `${title.replace(' ', '-')}-${orderNo}.pdf`, { type: 'application/pdf' })
+      await navigator.share({ files: [file], title: `${title} ${orderNo}`, text: msg.split('\n')[0] })
+    } catch { /* closed the share sheet */ } finally { setBusy(false) }
+  }
+  const copy = async () => { await navigator.clipboard.writeText(publicUrl); setCopied(true); setTimeout(() => setCopied(false), 1800) }
+
+  const tile = 'flex flex-col items-center justify-center gap-1 h-[62px] rounded-2xl border border-[#E5E5E5] bg-white text-[12px] font-semibold text-[#404040] hover:bg-[#FAFAFA] active:scale-[.97] transition'
+  return (
+    <section className="card p-4 md:p-5" aria-labelledby="invoice">
+      <div className="flex items-center gap-2.5 mb-3">
+        <Icon name="file" size={20} className="text-[#C2410C]" />
+        <h2 id="invoice" className="h2 flex-1">{title}</h2>
+        {fixVat ? <a href="/settings/business" className="pill !bg-[#FFFAEB] !text-[#B54708] gap-1" title="Add your VAT number so this is a valid VAT invoice"><Icon name="alert" size={12} />VAT no.</a> : null}
+        <a href={pdfUrl} target="_blank" rel="noopener" className="text-sm font-semibold text-[#C2410C] min-h-[40px] flex items-center" aria-label={`Open ${doc} PDF`}>View PDF</a>
+      </div>
+      <div className="grid grid-cols-4 gap-2">
+        <a href={wa} target="_blank" rel="noopener noreferrer" className={tile} aria-label={`Send ${doc} on WhatsApp`}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="#25D366" aria-hidden><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2m5.3 14.1c-.2.6-1.3 1.2-1.8 1.2-.5.1-1 .2-3.3-.7-2.8-1.1-4.6-4-4.7-4.2-.1-.2-1.1-1.5-1.1-2.9s.7-2 1-2.3c.2-.3.5-.3.7-.3h.5c.2 0 .4 0 .6.5l.8 2c.1.2.1.4 0 .5l-.3.5-.4.4c-.1.1-.3.3-.1.6.2.3.7 1.2 1.6 2 1.1 1 2 1.3 2.3 1.4.3.2.5.1.6 0l.9-1.1c.2-.3.4-.2.6-.1l1.9.9c.3.1.5.2.5.3.1.2.1.7-.1 1.3" /></svg>
+          WhatsApp
+        </a>
+        <a href={mail} className={`${tile} ${email ? '' : 'opacity-50'}`} aria-label={email ? `Email ${doc} to ${email}` : `Email ${doc} (no email on file)`}><Icon name="mail" size={20} />Email</a>
+        {shareFiles
+          ? <button type="button" onClick={sharePdf} disabled={busy} className={tile} aria-label={`Share ${doc} PDF`}><Icon name="share" size={20} />{busy ? '…' : 'Share'}</button>
+          : <a href={`${pdfUrl}?download=1`} className={tile} aria-label={`Download ${doc} PDF`}><Icon name="download" size={20} />PDF</a>}
+        <button type="button" onClick={copy} className={tile} aria-label="Copy invoice link"><Icon name={copied ? 'check' : 'link'} size={20} className={copied ? 'text-[#067647]' : ''} />{copied ? 'Copied' : 'Link'}</button>
+      </div>
+    </section>
+  )
+}
