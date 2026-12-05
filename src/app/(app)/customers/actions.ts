@@ -2,8 +2,9 @@
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
-import { requireStaff } from '@/lib/auth'
+import { requireAdmin, requireStaff } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { normalizePhone } from '@/lib/phone'
 import { addressSchema, customerSchema, fieldErrors, findDuplicate, insertAddress, insertCustomer } from '@/lib/customers'
 
@@ -71,4 +72,21 @@ export async function removeAddress(form: FormData) {
   const supabase = await createClient()
   await supabase.from('customer_addresses').delete().eq('org_id', member.org.id).eq('id', id)
   revalidatePath(`/customers/${customerId}`)
+}
+
+export type DeleteCustomerState = { error?: string } | undefined
+
+/** Owner/admin only, and only when the customer has no orders (orders keep the sales history). */
+export async function deleteCustomer(_prev: DeleteCustomerState, form: FormData): Promise<DeleteCustomerState> {
+  const member = await requireAdmin()
+  const id = z.uuid().safeParse(form.get('id'))
+  if (!id.success) return { error: 'Unknown customer' }
+  // Row security has no delete rule for these tables, so use the server key after the owner/admin check, always scoped to this business.
+  const supabase = createAdminClient()
+  const { count } = await supabase.from('orders').select('id', { count: 'exact', head: true }).eq('org_id', member.org.id).eq('customer_id', id.data)
+  if (count) return { error: `This customer has ${count} order${count === 1 ? '' : 's'}. Delete those orders first.` }
+  const { error } = await supabase.from('customers').delete().eq('org_id', member.org.id).eq('id', id.data)
+  if (error) return { error: 'Could not delete the customer.' }
+  revalidatePath('/customers')
+  redirect('/customers?deleted=1')
 }

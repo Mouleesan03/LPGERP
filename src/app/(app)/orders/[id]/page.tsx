@@ -10,7 +10,7 @@ import { env } from '@/lib/env'
 import { DetailHead } from '@/components/ui/page-head'
 import { Icon } from '@/components/ui/icon'
 import { Avatar, customerName, PaymentPill, SourceBadge, StatusPill } from '@/components/ui/status'
-import { setOrderStatus, updateOrderDetails } from './actions'
+import { deleteOrder, setOrderStatus, updateOrderDetails } from './actions'
 import { ConfirmButton, SubmitButton } from '@/components/ui/confirm-button'
 import { headers } from 'next/headers'
 import { invoiceToken } from '@/lib/invoice/token'
@@ -72,6 +72,13 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
         actions={<>
           {o.customers?.phone ? <a href={`tel:${o.customers.phone}`} className="btn2 ib md:hidden" aria-label={`Call ${name}`}><Icon name="phone" size={18} /></a> : null}
           {o.woo_order_id && storeUrl && env.wooConfigured() ? <a className="btn2 ib sm:!w-auto sm:!px-3.5 sm:!rounded-xl" href={`${storeUrl.replace(/\/$/, '')}/wp-admin/post.php?post=${o.woo_order_id}&action=edit`} target="_blank" rel="noopener noreferrer" aria-label="Open in WooCommerce"><Icon name="globe" size={18} /><span className="hidden sm:inline">WooCommerce</span></a> : null}
+          {member.role === 'owner' || member.role === 'admin' ? (
+            <form action={deleteOrder}><input type="hidden" name="id" value={o.id} />
+              <ConfirmButton className="btn2 ib" title={`Delete ${o.order_no}?`} confirmLabel="Delete" message={`The order, its items and its history will be removed. It will no longer count in Reports. This cannot be undone.${o.woo_order_id ? ' If it is still open on the website, the next sync may bring it back.' : ''}`}>
+                <Icon name="trash" size={18} /><span className="sr-only">Delete order</span>
+              </ConfirmButton>
+            </form>
+          ) : null}
         </>} />
 
       {created && o.status === 'received' ? <div role="status" className="card px-4 py-3 mb-4 flex items-center gap-3 !bg-[#ECFDF3] !border-[#ABEFC6] text-[#067647] text-sm"><Icon name="check" size={18} />Order created. <Link href="/orders/new" className="font-semibold underline ml-auto">Take another order</Link></div> : null}
@@ -138,7 +145,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
               {(events ?? []).map((e) => (
                 <li key={e.id} className="flex gap-3 text-sm">
                   <span className="dot mt-1.5" style={{ background: e.to_status ? statusMeta(e.to_status).dot : '#A3A3A3' }} />
-                  <span className="flex-1">{e.type === 'status' ? <>Status changed to <b className="font-semibold">{statusMeta(e.to_status!).label}</b></> : e.type === 'created' ? 'Order created' : e.type === 'payment' ? 'Payment recorded' : e.type === 'edited' ? 'Order changed' : e.type}{e.note ? <span className="block cap">{e.note}</span> : null}</span>
+                  <span className="flex-1">{e.type === 'status' ? <>Status changed to <b className="font-semibold">{statusMeta(e.to_status!).label}</b></> : e.type === 'created' ? 'Order created' : e.type === 'payment' ? 'Payment recorded' : e.type === 'edited' ? 'Order changed' : e.type === 'note' ? 'Website' : e.type}{e.note ? <span className="block cap">{e.note}</span> : null}</span>
                   <span className="cap whitespace-nowrap">{formatDateTime(e.created_at, tz)}</span>
                 </li>
               ))}

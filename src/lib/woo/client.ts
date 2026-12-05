@@ -38,7 +38,7 @@ export async function fetchOrdersModifiedSince(sinceIso: string, maxPages = 10):
 
 /** One page of past orders, oldest first, for the one-off history import. */
 export async function fetchOrderHistoryPage(page: number, perPage = 40): Promise<{ orders: WooOrder[]; more: boolean }> {
-  const orders = await wooGet<WooOrder[]>('orders', { status: 'completed,processing,on-hold', per_page: perPage, page, orderby: 'date', order: 'asc', dates_are_gmt: 'true' })
+  const orders = await wooGet<WooOrder[]>('orders', { status: 'completed,processing,on-hold,cancelled,refunded,failed', per_page: perPage, page, orderby: 'date', order: 'asc', dates_are_gmt: 'true' })
   return { orders, more: orders.length === perPage }
 }
 
@@ -60,6 +60,28 @@ export async function pingStore(): Promise<{ ok: boolean; message: string }> {
   try {
     await wooGet<unknown>('orders', { per_page: 1 })
     return { ok: true, message: 'Connected' }
+  } catch (e) {
+    return { ok: false, message: (e as Error).message }
+  }
+}
+
+/**
+ * Mark a website order Completed after it is delivered here (WooCommerce then emails the customer).
+ * Only when WOO_WRITE_BACK=1 and the REST key has Read/Write permission. Never throws.
+ */
+export async function completeWooOrder(wooOrderId: number): Promise<{ ok: boolean; message: string }> {
+  if (process.env.WOO_WRITE_BACK !== '1' || !env.wooConfigured()) return { ok: false, message: 'Write-back is off' }
+  try {
+    const auth = Buffer.from(`${env.wooConsumerKey()}:${env.wooConsumerSecret()}`).toString('base64')
+    const res = await fetch(`${env.wooStoreUrl()}/wp-json/wc/v3/orders/${wooOrderId}`, {
+      method: 'PUT',
+      headers: { Authorization: `Basic ${auth}`, Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'HertsGas-ERP/1.0 (+https://hertsgas-erp.vercel.app)' },
+      body: JSON.stringify({ status: 'completed' }),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(15000),
+    })
+    if (res.ok) return { ok: true, message: 'Completed on website' }
+    return { ok: false, message: res.status === 401 || res.status === 403 ? 'The REST key needs Read/Write permission to complete website orders.' : `Website answered ${res.status}` }
   } catch (e) {
     return { ok: false, message: (e as Error).message }
   }

@@ -51,11 +51,14 @@ export default async function OrdersPage({ searchParams }: { searchParams: SP })
 
   // Counts for the status tabs (respecting the other filters is not needed: these are the day-to-day totals)
   const countFor = (statuses: string[]) => supabase.from('orders').select('id', { count: 'exact', head: true }).eq('org_id', member.org.id).in('status', statuses)
-  const [cOpen, ...cEach] = await Promise.all([countFor(['received', 'assigned', 'out_for_delivery']), ...ORDER_STATUSES.map((s) => countFor([s.value]))])
+  // List and tab counts in one round of parallel requests
+  const [{ data, count }, cOpen, ...cEach] = await Promise.all([
+    query.order('delivery_date', { ascending: status === 'open', nullsFirst: false }).order('created_at', { ascending: false }).range(page * PAGE, page * PAGE + PAGE - 1),
+    countFor(['received', 'assigned', 'out_for_delivery']),
+    ...ORDER_STATUSES.map((s) => countFor([s.value])),
+  ])
   const tabCount: Record<string, number> = { open: cOpen.count ?? 0 }
   ORDER_STATUSES.forEach((s, i) => { tabCount[s.value] = cEach[i].count ?? 0 })
-
-  const { data, count } = await query.order('delivery_date', { ascending: status === 'open', nullsFirst: false }).order('created_at', { ascending: false }).range(page * PAGE, page * PAGE + PAGE - 1)
   const orders = (data ?? []) as unknown as OrderListItem[]
 
   const tabs = [{ value: 'open', label: 'Open' }, ...ORDER_STATUSES.map((s) => ({ value: s.value, label: s.label }))]

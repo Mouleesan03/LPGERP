@@ -43,6 +43,7 @@ Stack: Next.js 16 · Supabase (Postgres, Auth, Realtime, RLS) · Vercel (London 
 | `WOO_STORE_URL` | `https://hertsgas.co.uk` |
 | `WOO_CONSUMER_KEY` / `WOO_CONSUMER_SECRET` | கீழே படி 3 |
 | `WOO_WEBHOOK_SECRET` | நீண்ட random string: `openssl rand -hex 32` |
+| `WOO_WRITE_BACK` | (விருப்பம்) `1` என்றால் app-இல் Delivered ஆன website order, website-இலும் Completed ஆகும். REST key-க்கு Read/Write permission வேண்டும். |
 | `CRON_SECRET` | இன்னொரு random string: `openssl rand -hex 32` |
 
 ## 3. WooCommerce இணைப்பு (hertsgas.co.uk)

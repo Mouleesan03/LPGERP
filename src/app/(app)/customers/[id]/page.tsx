@@ -9,6 +9,7 @@ import { Icon, type IconName } from '@/components/ui/icon'
 import { Avatar, customerName, SourceBadge, StatusPill } from '@/components/ui/status'
 import { removeAddress } from '../actions'
 import { AddAddress, EditCustomer } from './forms'
+import { DeleteCustomer } from './delete-customer'
 import { ConfirmButton } from '@/components/ui/confirm-button'
 import { DetailHead } from '@/components/ui/page-head'
 
@@ -45,6 +46,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
         sub={<>{c.customer_no}{c.phone ? <> · {c.phone}</> : null}</>}
         actions={<>
           {c.phone ? <a href={`tel:${c.phone}`} className="btn2 ib sm:!w-auto sm:!px-3.5 sm:!rounded-xl" aria-label={`Call ${name}`}><Icon name="phone" size={18} /><span className="hidden sm:inline">Call</span></a> : null}
+          {member.role === 'owner' || member.role === 'admin' ? <DeleteCustomer id={c.id} name={name} /> : null}
           <Link href={`/orders/new?customer=${c.id}`} className="btn !px-3.5"><Icon name="plus" size={18} />Order</Link>
         </>} />
 

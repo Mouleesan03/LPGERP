@@ -21,17 +21,17 @@ function HistoryButton() {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   async function run() {
     setBusy(true)
-    let created = 0, seen = 0, errors = 0, page = 1
+    let created = 0, updated = 0, seen = 0, errors = 0, page = 1
     try {
       for (;;) {
         setMsg({ ok: true, text: `Working… ${seen} orders checked, ${created} added` })
         const r = await importHistoryPage(page)
         if (!r.ok) { setMsg({ ok: false, text: `${r.message ?? 'Import stopped.'} ${created} added so far. Press again to carry on.` }); return }
-        seen += r.fetched ?? 0; created += r.created ?? 0; errors += r.errors?.length ?? 0
+        seen += r.fetched ?? 0; created += r.created ?? 0; updated += r.updated ?? 0; errors += r.errors?.length ?? 0
         if (!r.more) break
         page++
       }
-      setMsg({ ok: errors === 0, text: `Done. Checked ${seen} website orders: ${created} added, ${seen - created - errors} already here or not needed${errors ? `, ${errors} had problems` : ''}.` })
+      setMsg({ ok: errors === 0, text: `Done. Checked ${seen} website orders: ${created} added, ${updated} updated, ${seen - created - updated - errors} already up to date${errors ? `, ${errors} had problems` : ''}.` })
       router.refresh()
     } catch {
       setMsg({ ok: false, text: `Connection lost. ${created} added so far. Press again to carry on.` })
@@ -40,7 +40,7 @@ function HistoryButton() {
   return (
     <div className="flex flex-col gap-2">
       <button type="button" className="btn2" onClick={run} disabled={busy}><Icon name="download" size={18} className={busy ? 'animate-pulse' : ''} />{busy ? 'Importing…' : 'Import order history'}</button>
-      <p className={`text-[13px] ${msg ? (msg.ok ? 'text-[#067647]' : 'text-[#B42318]') : 'text-[#737373]'}`} role="status">{msg?.text ?? 'One-off. Completed website orders come in as delivered (for Reports), with their customers. Safe to run again.'}</p>
+      <p className={`text-[13px] ${msg ? (msg.ok ? 'text-[#067647]' : 'text-[#B42318]') : 'text-[#737373]'}`} role="status">{msg?.text ?? 'Brings every website order across with its customer. Completed and older Processing orders (over 14 days) are recorded as delivered; recent ones stay open; cancelled stay cancelled. Safe to run again.'}</p>
     </div>
   )
 }

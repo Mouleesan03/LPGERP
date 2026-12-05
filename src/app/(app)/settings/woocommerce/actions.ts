@@ -37,7 +37,7 @@ export async function importCustomers(): Promise<SyncState> {
   }
 }
 
-export type HistoryStep = { ok: boolean; message?: string; fetched?: number; created?: number; skipped?: number; errors?: string[]; more?: boolean }
+export type HistoryStep = { ok: boolean; message?: string; fetched?: number; created?: number; updated?: number; skipped?: number; errors?: string[]; more?: boolean }
 
 /** One page of past website orders. The button calls this again and again until `more` is false. */
 export async function importHistoryPage(page: number): Promise<HistoryStep> {
