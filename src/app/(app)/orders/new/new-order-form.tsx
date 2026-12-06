@@ -89,7 +89,7 @@ export function NewOrderForm({ products, suggestedDate, cutoff, preset, presetAd
       <input type="hidden" name="payload" value={payload} />
       {allowDup ? <input type="hidden" name="allowDuplicate" value="1" /> : null}
 
-      <div className="flex flex-wrap items-center gap-3 mb-4 md:mb-5 desk:pr-14">
+      <div className="flex flex-wrap items-center gap-3 mb-4 md:mb-5">
         <Link href="/orders" className="btn2 ib" aria-label="Back to orders"><Icon name="back" /></Link>
         <div className="flex-1 min-w-0"><h1 className="h1">New order</h1><p className="sub hidden sm:block">{repeat?.length ? 'Copied from an earlier order: check and save.' : `Orders before ${cutoff} go out the same working day.`}</p></div>
         <div className="seg w-full sm:w-auto [&>*]:flex-1 sm:[&>*]:flex-none" role="radiogroup" aria-label="Order came in by">

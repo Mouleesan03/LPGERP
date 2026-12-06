@@ -17,11 +17,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <AlertsProvider orgId={member.org.id} initial={(notices ?? []) as Notice[]} demo={isDemo()}>
       <div className="flex min-h-dvh">
-        <Sidebar orgName={member.org.name} userName={member.fullName} role={member.role} newOrders={newOrders ?? 0} signOut={signOut} demo={isDemo()} />
+        <Sidebar orgName={member.org.name} userName={member.fullName} role={member.role} newOrders={newOrders ?? 0} signOut={signOut} demo={isDemo()} bell={<Bell variant="nav" />} />
         <main className="flex-1 min-w-0 px-4 pt-0 pb-[112px] md:px-5 desk:px-6 desk:pt-6 desk:pb-12">
           <TopBar orgName={member.org.name} userName={member.fullName} role={member.role} signOut={signOut} bell={<Bell />} demo={isDemo()} />
-          {/* Only the bell takes clicks: this row overlaps the page header below it. */}
-          <div className="hidden desk:flex justify-end -mb-12 relative z-20 pointer-events-none [&>*]:pointer-events-auto"><Bell /></div>
           <div className="max-w-[1280px] mx-auto">{children}</div>
         </main>
         <TabBar newOrders={newOrders ?? 0} />

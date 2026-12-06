@@ -13,7 +13,7 @@ export function NewCustomerForm() {
   return (
     <form onSubmit={keepTyped(action)} className="max-w-3xl">
       {allow ? <input type="hidden" name="allowDuplicate" value="1" /> : null}
-      <div className="flex items-center gap-3 mb-5 desk:pr-14">
+      <div className="flex items-center gap-3 mb-5">
         <Link href="/customers" className="btn2 ib" aria-label="Back to customers"><Icon name="back" /></Link>
         <h1 className="h1 flex-1">Add customer</h1>
       </div>

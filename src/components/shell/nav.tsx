@@ -19,7 +19,7 @@ const LATER: { group: string; items: Item[] }[] = [
 ]
 const isManager = (role: string) => role === 'owner' || role === 'admin'
 
-export function Sidebar({ orgName, userName, role, newOrders, signOut, demo }: { orgName: string; userName: string; role: string; newOrders: number; signOut: () => Promise<void>; demo?: boolean }) {
+export function Sidebar({ orgName, userName, role, newOrders, signOut, demo, bell }: { orgName: string; userName: string; role: string; newOrders: number; signOut: () => Promise<void>; demo?: boolean; bell?: React.ReactNode }) {
   const path = usePathname()
   const link = (i: Item, count?: number) =>
     i.soon ? (
@@ -31,7 +31,7 @@ export function Sidebar({ orgName, userName, role, newOrders, signOut, demo }: {
       </Link>
     )
   return (
-    <nav aria-label="Main" className="hidden desk:flex w-64 flex-none flex-col gap-0.5 card !rounded-3xl p-3 m-3 mr-0 sticky top-3 h-[calc(100vh-24px)]">
+    <nav aria-label="Main" className="hidden desk:flex w-64 flex-none flex-col gap-0.5 card !rounded-3xl p-3 m-3 mr-0 sticky top-3 z-40 h-[calc(100vh-24px)]">
       <div className="flex items-center gap-2.5 px-2 h-[52px]">
         <Logo />
         <span className="leading-[18px] flex-1"><span className="block text-sm font-semibold">{orgName}</span><span className="block cap font-medium">Operations</span></span>
@@ -40,6 +40,7 @@ export function Sidebar({ orgName, userName, role, newOrders, signOut, demo }: {
       <button type="button" onClick={() => window.dispatchEvent(new Event('open-command'))} className="btn2 !h-10 !justify-start w-full !font-medium !text-[#737373] my-2">
         <Icon name="search" size={16} /><span>Search</span><span className="kbd ml-auto">⌘K</span>
       </button>
+      {bell}
       {link(MAIN[0])}{link(MAIN[1], newOrders)}{link(MAIN[2])}{link(MAIN[3])}
       {LATER.map((g) => (
         <div key={g.group}><div className="cap font-semibold uppercase tracking-wider px-2.5 pt-[18px] pb-1.5">{g.group}</div>{g.items.map((i) => link(i))}</div>

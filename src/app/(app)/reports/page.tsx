@@ -35,7 +35,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
 
   return (
     <>
-      <header className="flex items-start gap-3 mb-3 desk:pr-14">
+      <header className="flex items-start gap-3 mb-3">
         <div className="flex-1 min-w-0">
           <h1 className="h1">Reports</h1>
           <p className="sub mt-1 truncate">{rangeLabel(r.cur)}{comparable ? <span className="hidden sm:inline"> · compared with the {meta.long.toLowerCase().replace('last', 'previous').replace('this', 'previous')}</span> : null}</p>

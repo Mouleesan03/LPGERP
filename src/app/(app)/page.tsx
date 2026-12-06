@@ -78,7 +78,7 @@ export default async function TodayPage() {
   return (
     <>
       {/* Hero: the day at a glance */}
-      <section className="relative overflow-hidden rounded-[28px] p-5 md:p-6 mb-4 text-white desk:mr-14" style={{ background: 'radial-gradient(120% 140% at 100% 0%, #F97316 0%, #C2410C 45%, #7C2D12 100%)' }}>
+      <section className="relative overflow-hidden rounded-[28px] p-5 md:p-6 mb-4 text-white" style={{ background: 'radial-gradient(120% 140% at 100% 0%, #F97316 0%, #C2410C 45%, #7C2D12 100%)' }}>
         <div aria-hidden className="absolute -right-16 -bottom-24 w-72 h-72 rounded-full bg-white/10" />
         <div aria-hidden className="absolute right-24 -top-20 w-44 h-44 rounded-full bg-white/[.06]" />
         <div className="relative flex items-center gap-5">
