@@ -5,6 +5,7 @@ import { Icon } from '@/components/ui/icon'
 import { Avatar, customerName } from '@/components/ui/status'
 import { ProductThumb } from '@/components/ui/product-thumb'
 import { DELIVERY_SLOTS } from '@/lib/payments'
+import { deliveryCharge, fmtMiles, roadMiles, type DeliveryRules } from '@/lib/delivery'
 import { createOrder, getCustomerForOrder, type FoundCustomer, type OrderState } from './actions'
 
 export type Product = { id: string; name: string; category: string; size_kg: number | null; is_cylinder: boolean; price_pence: number; cylinder_charge_pence: number; vat_rate: number; image_url: string | null }
@@ -15,14 +16,14 @@ const CATS: [string, string][] = [['propane', 'Propane'], ['butane', 'Butane'], 
 const emptyCustomer = { type: 'domestic' as 'domestic' | 'trade', first_name: '', last_name: '', company_name: '', phone: '', email: '', delivery_instructions: '' }
 const emptyAddress = { label: 'Home', line1: '', line2: '', town: '', postcode: '', access_notes: '' }
 
-export function NewOrderForm({ products, suggestedDate, cutoff, preset }: { products: Product[]; suggestedDate: string; cutoff: string; preset: FoundCustomer | null }) {
+export function NewOrderForm({ products, suggestedDate, cutoff, preset, presetAddressId, repeat, depot, rules }: { products: Product[]; suggestedDate: string; cutoff: string; preset: FoundCustomer | null; presetAddressId?: string | null; repeat?: Line[]; depot: { lat: number; lng: number }; rules: DeliveryRules }) {
   const [state, action, saving] = useActionState<OrderState, FormData>(createOrder, undefined)
   const [customer, setCustomer] = useState<FoundCustomer | null>(preset)
   const [creating, setCreating] = useState(false)
   const [nc, setNc] = useState(emptyCustomer)
-  const [addressId, setAddressId] = useState<string | 'new' | null>(() => preset?.customer_addresses.find((a) => a.is_default)?.id ?? preset?.customer_addresses[0]?.id ?? null)
+  const [addressId, setAddressId] = useState<string | 'new' | null>(() => preset?.customer_addresses.find((a) => a.id === presetAddressId)?.id ?? preset?.customer_addresses.find((a) => a.is_default)?.id ?? preset?.customer_addresses[0]?.id ?? null)
   const [na, setNa] = useState(emptyAddress)
-  const [lines, setLines] = useState<Line[]>([])
+  const [lines, setLines] = useState<Line[]>(() => (repeat ?? []).filter((l) => products.some((p) => p.id === l.productId)))
   const [cat, setCat] = useState('propane')
   const [plan, setPlan] = useState<'driver_collects' | 'prepaid' | 'on_account'>(preset?.is_trade_account ? 'on_account' : 'driver_collects')
   const [paid, setPaid] = useState(false)
@@ -31,11 +32,32 @@ export function NewOrderForm({ products, suggestedDate, cutoff, preset }: { prod
   const [notes, setNotes] = useState(preset?.delivery_instructions ?? '')
   const [source, setSource] = useState<'phone' | 'manual' | 'whatsapp'>('phone')
   const [allowDup, setAllowDup] = useState(false)
+  // Delivery charge: worked out from the address, like the website; the person taking the order can change it.
+  const [geo, setGeo] = useState<{ pc: string; lat: number; lng: number } | null>(null)
+  const [feeFor, setFeeFor] = useState<{ key: string; pence: number } | null>(null) // a charge picked by hand, for this address only
 
   const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products])
   const total = lines.reduce((a, l) => { const p = byId.get(l.productId)!; return a + (p.price_pence + (l.cylinder === 'new' ? p.cylinder_charge_pence : 0)) * l.qty }, 0)
   const vat = lines.reduce((a, l) => { const p = byId.get(l.productId)!; const g = (p.price_pence + (l.cylinder === 'new' ? p.cylinder_charge_pence : 0)) * l.qty; return a + Math.round((g * p.vat_rate) / (100 + p.vat_rate)) }, 0)
   const count = lines.reduce((a, l) => a + l.qty, 0)
+
+  const chosenAddr = customer && addressId && addressId !== 'new' ? customer.customer_addresses.find((a) => a.id === addressId) : null
+  const typedPc = addressId === 'new' || (!customer && creating) ? na.postcode.replace(/\s+/g, '').toUpperCase() : ''
+  useEffect(() => {
+    if (!/^[A-Z]{1,2}\d[A-Z\d]?\d[A-Z]{2}$/.test(typedPc) || geo?.pc === typedPc) return
+    let live = true
+    fetch(`https://api.postcodes.io/postcodes/${typedPc}`).then((r) => (r.ok ? r.json() : null)).then((j) => { if (live && j?.result) setGeo({ pc: typedPc, lat: j.result.latitude, lng: j.result.longitude }) }).catch(() => {})
+    return () => { live = false }
+  }, [typedPc, geo?.pc])
+  const point = chosenAddr?.lat != null ? { lat: chosenAddr.lat, lng: chosenAddr.lng } : typedPc && geo?.pc === typedPc ? geo : null
+  const suggested = deliveryCharge(roadMiles(depot, point), rules)
+  const addrKey = `${addressId}|${typedPc}`
+  const fee = feeFor?.key === addrKey ? feeFor.pence : null
+  const deliveryPence = fee ?? suggested?.pence ?? 0
+  const deliveryVatRate = lines.length ? Math.max(...lines.map((l) => byId.get(l.productId)!.vat_rate)) : 5
+  const grand = total + (lines.length ? deliveryPence : 0)
+  const grandVat = vat + (lines.length ? Math.round((deliveryPence * deliveryVatRate) / (100 + deliveryVatRate)) : 0)
+  const feeOptions: [number, string][] = [[0, 'Free'], [rules.tier1_pence, gbp(rules.tier1_pence).replace('.00', '')], [rules.tier2_pence, gbp(rules.tier2_pence).replace('.00', '')]]
 
   const add = (p: Product) => setLines((prev) => {
     const i = prev.findIndex((l) => l.productId === p.id && l.cylinder === (p.is_cylinder ? 'exchange' : null))
@@ -56,7 +78,7 @@ export function NewOrderForm({ products, suggestedDate, cutoff, preset }: { prod
     customerId: customer?.id, newCustomer: !customer && creating ? nc : undefined,
     addressId: addressId && addressId !== 'new' ? addressId : undefined,
     newAddress: addressId === 'new' || (!customer && creating) ? na : undefined,
-    items: lines, paymentPlan: plan, paid: plan === 'prepaid' && paid, deliveryDate: date, notes, slot, source,
+    items: lines, paymentPlan: plan, paid: plan === 'prepaid' && paid, deliveryDate: date, notes, slot, source, deliveryPence,
   })
   const ready = lines.length > 0 && (customer || creating)
   const missing = !customer && !creating ? 'Choose a customer first' : lines.length === 0 ? 'Add at least one product' : ''
@@ -69,7 +91,7 @@ export function NewOrderForm({ products, suggestedDate, cutoff, preset }: { prod
 
       <div className="flex flex-wrap items-center gap-3 mb-4 md:mb-5 desk:pr-14">
         <Link href="/orders" className="btn2 ib" aria-label="Back to orders"><Icon name="back" /></Link>
-        <div className="flex-1 min-w-0"><h1 className="h1">New order</h1><p className="sub hidden sm:block">Orders before {cutoff} go out the same working day.</p></div>
+        <div className="flex-1 min-w-0"><h1 className="h1">New order</h1><p className="sub hidden sm:block">{repeat?.length ? 'Copied from an earlier order: check and save.' : `Orders before ${cutoff} go out the same working day.`}</p></div>
         <div className="seg w-full sm:w-auto [&>*]:flex-1 sm:[&>*]:flex-none" role="radiogroup" aria-label="Order came in by">
           {(['phone', 'whatsapp', 'manual'] as const).map((s) => <button key={s} type="button" role="radio" aria-checked={source === s} onClick={() => setSource(s)}>{s === 'phone' ? 'Phone' : s === 'whatsapp' ? 'WhatsApp' : 'Walk-in'}</button>)}
         </div>
@@ -210,9 +232,21 @@ export function NewOrderForm({ products, suggestedDate, cutoff, preset }: { prod
           </div>
           <label><span className="lbl">Delivery notes</span><textarea className="inp !h-auto py-2.5 min-h-[72px]" value={notes} maxLength={1000} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Cylinders round the back" /></label>
 
+          <div>
+            <span className="lbl flex items-center gap-1.5"><Icon name="truck" size={15} className="text-[#A3A3A3]" />Delivery charge
+              {suggested ? <span className="ml-auto cap normal-case flex items-center gap-1"><Icon name="near" size={12} />{fmtMiles(suggested.miles)} from shop</span> : null}</span>
+            <div className="seg w-full" role="radiogroup" aria-label="Delivery charge">
+              {feeOptions.map(([v, l]) => <button key={v} type="button" role="radio" aria-checked={deliveryPence === v} className="flex-1" onClick={() => setFeeFor({ key: addrKey, pence: v })}>{l}</button>)}
+            </div>
+            {suggested?.band === 'too_far' ? <p className="mt-2 text-xs text-[#B42318] flex items-start gap-1.5"><Icon name="alert" size={14} className="mt-px flex-none" />Over {rules.tier2_miles} miles. The website does not take orders this far: check with the customer.</p>
+              : suggested ? <p className="cap mt-1.5">{suggested.band === 'free' ? `Free up to ${rules.free_miles} miles` : `Same as the website: ${suggested.band === 'tier1' ? `${rules.free_miles}–${rules.tier1_miles}` : `${rules.tier1_miles}–${rules.tier2_miles}`} miles`}{fee != null && fee !== suggested.pence ? ' · changed by hand' : ''}</p>
+              : <p className="cap mt-1.5">{customer || creating ? 'Add the address postcode to work out the charge.' : 'Worked out from the delivery address.'}</p>}
+          </div>
+
           <div className="border-t border-[#F1F1F2] pt-3 text-sm flex flex-col gap-1">
-            <div className="flex"><span className="flex-1 text-[#737373]">{count} item{count === 1 ? '' : 's'} · VAT included</span><span className="num">{gbp(vat)} VAT</span></div>
-            <div className="flex items-baseline"><span className="flex-1 font-semibold">Total</span><span className="num text-2xl font-semibold tracking-tight">{gbp(total)}</span></div>
+            <div className="flex"><span className="flex-1 text-[#737373]">{count} item{count === 1 ? '' : 's'} · VAT included</span><span className="num">{gbp(grandVat)} VAT</span></div>
+            {lines.length && deliveryPence ? <div className="flex"><span className="flex-1 text-[#737373]">Delivery</span><span className="num">{gbp(deliveryPence)}</span></div> : null}
+            <div className="flex items-baseline"><span className="flex-1 font-semibold">Total</span><span className="num text-2xl font-semibold tracking-tight">{gbp(grand)}</span></div>
           </div>
           <button className="btn w-full hidden md:flex" disabled={!ready || saving}>{saving ? 'Saving…' : 'Create order'}</button>
           {missing ? <p className="cap text-center -mt-2 hidden md:block">{missing}</p> : null}
@@ -221,7 +255,7 @@ export function NewOrderForm({ products, suggestedDate, cutoff, preset }: { prod
 
       {/* Phone: sticky bottom bar */}
       <div className="md:hidden glass fixed left-3 right-3 z-30 rounded-[24px] p-2.5 pl-5 flex items-center gap-3" style={{ bottom: 'calc(12px + env(safe-area-inset-bottom))' }}>
-        <div className="flex-1 min-w-0"><div className="cap truncate">{missing || `${count} item${count === 1 ? '' : 's'}`}</div><div className="num text-lg font-semibold">{gbp(total)}</div></div>
+        <div className="flex-1 min-w-0"><div className="cap truncate">{missing || `${count} item${count === 1 ? '' : 's'}`}</div><div className="num text-lg font-semibold">{gbp(grand)}</div></div>
         <button className="btn" disabled={!ready || saving}>{saving ? 'Saving…' : 'Create order'}</button>
       </div>
     </form>

@@ -9,10 +9,12 @@ import { PageHead, Empty } from '@/components/ui/page-head'
 import { OrderList, ORDER_LIST_SELECT, type OrderListItem } from '../order-row'
 import { BulkBar } from './bulk-bar'
 import { DateFilter } from './date-filter'
+import { milesFor } from '@/lib/geo'
+import { depotFrom } from '@/lib/delivery'
 
 export const metadata = { title: 'Orders' }
 
-type SP = Promise<{ status?: string; q?: string; source?: string; when?: string; date?: string; check?: string; page?: string }>
+type SP = Promise<{ status?: string; q?: string; source?: string; when?: string; date?: string; check?: string; page?: string; sort?: string }>
 const addDays = (iso: string, n: number) => new Date(Date.parse(`${iso}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10)
 const WHEN: [string, string][] = [['', 'Any day'], ['late', 'Overdue'], ['today', 'Today'], ['tomorrow', 'Tomorrow'], ['week', 'Next 7 days']]
 const PAGE = 50
@@ -62,12 +64,16 @@ export default async function OrdersPage({ searchParams }: { searchParams: SP })
   const tabCount: Record<string, number> = { open: cOpen.count ?? 0 }
   ORDER_STATUSES.forEach((s, i) => { tabCount[s.value] = cEach[i].count ?? 0 })
   const orders = (data ?? []) as unknown as OrderListItem[]
+  const dist = await milesFor(orders, depotFrom(member.org.settings))
+  for (const o of orders) o.miles = dist.get(o)?.miles ?? null
+  const near = sp.sort === 'near'
+  if (near) orders.sort((a, b) => (a.miles ?? 1e9) - (b.miles ?? 1e9))
 
   // No drivers yet: the Assigned tab only shows when an order is actually assigned
   const tabs = [{ value: 'open', label: 'Open' }, ...ORDER_STATUSES.filter((s) => s.value !== 'assigned' || tabCount.assigned || status === 'assigned').map((s) => ({ value: s.value, label: s.label }))]
   const href = (patch: Record<string, string | undefined>) => {
     const p = new URLSearchParams()
-    const merged = { status: sp.status, q: sp.q, source: sp.source, when: sp.when, date: sp.date, check: sp.check, ...patch }
+    const merged = { status: sp.status, q: sp.q, source: sp.source, when: sp.when, date: sp.date, check: sp.check, sort: sp.sort, ...patch }
     Object.entries(merged).forEach(([k, v]) => { if (v) p.set(k, v) })
     const s = p.toString()
     return s ? `/orders?${s}` : '/orders'
@@ -96,6 +102,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: SP })
           return <Link key={v || 'any'} href={href({ when: v || undefined, date: undefined, page: undefined })} aria-current={on ? 'true' : undefined} className={`pill flex-none !py-1.5 ${on ? '!bg-ink !text-white' : '!bg-white border border-[#E5E5E5] !text-[#404040]'}`}>{l}</Link>
         })}
         <DateFilter value={date} />
+        <Link href={href({ sort: near ? undefined : 'near' })} aria-current={near ? 'true' : undefined} className={`pill flex-none !py-1.5 ml-auto ${near ? '!bg-ink !text-white' : '!bg-white border border-[#E5E5E5] !text-[#404040]'}`}><Icon name="near" size={13} />Nearest first</Link>
       </div>
       {(sp.source || sp.check) ? (
         <div className="flex flex-wrap gap-2 mb-4">

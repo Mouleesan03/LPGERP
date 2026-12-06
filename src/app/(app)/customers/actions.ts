@@ -90,3 +90,59 @@ export async function deleteCustomer(_prev: DeleteCustomerState, form: FormData)
   revalidatePath('/customers')
   redirect('/customers?deleted=1')
 }
+
+export type MergeState = { error?: string } | undefined
+
+/**
+ * Owner/admin only. The same person saved twice (e.g. a website guest and a phone customer):
+ * moves the other record's orders and addresses onto this one, fills any blank details, then deletes it.
+ */
+export async function mergeCustomers(_prev: MergeState, form: FormData): Promise<MergeState> {
+  const member = await requireAdmin()
+  const keep = z.uuid().safeParse(form.get('keep'))
+  const drop = z.uuid().safeParse(form.get('drop'))
+  if (!keep.success || !drop.success || keep.data === drop.data) return { error: 'Choose two different customers.' }
+  const org = member.org.id
+  const db = createAdminClient()
+  const [{ data: k }, { data: d }] = await Promise.all([
+    db.from('customers').select('*, customer_addresses ( id, line1, postcode )').eq('org_id', org).eq('id', keep.data).maybeSingle(),
+    db.from('customers').select('*, customer_addresses ( id, line1, postcode )').eq('org_id', org).eq('id', drop.data).maybeSingle(),
+  ])
+  if (!k || !d) return { error: 'Customer not found.' }
+  try {
+    // Addresses: the same address already on the kept customer is reused; others move across.
+    const key = (a: { line1: string; postcode: string }) => `${a.line1.trim().toLowerCase()}|${a.postcode.replace(/\s+/g, '').toUpperCase()}`
+    const have = new Map((k.customer_addresses as { id: string; line1: string; postcode: string }[]).map((a) => [key(a), a.id]))
+    for (const a of d.customer_addresses as { id: string; line1: string; postcode: string }[]) {
+      const same = have.get(key(a))
+      if (same) {
+        await db.from('orders').update({ address_id: same }).eq('org_id', org).eq('address_id', a.id)
+        await db.from('customer_addresses').delete().eq('org_id', org).eq('id', a.id)
+      } else {
+        await db.from('customer_addresses').update({ customer_id: k.id, is_default: false }).eq('org_id', org).eq('id', a.id)
+      }
+    }
+    await db.from('orders').update({ customer_id: k.id }).eq('org_id', org).eq('customer_id', d.id)
+
+    // Blank details on the kept record are filled from the other one.
+    const fill: Record<string, unknown> = {}
+    for (const f of ['first_name', 'last_name', 'company_name', 'phone', 'delivery_instructions', 'internal_notes'] as const) if (!k[f] && d[f]) fill[f] = d[f]
+    if (!k.email && d.email) fill.email = d.email
+    if (d.is_trade_account && !k.is_trade_account) fill.is_trade_account = true
+    if (k.woo_customer_id == null && d.woo_customer_id != null) {
+      await db.from('customers').update({ woo_customer_id: null }).eq('org_id', org).eq('id', d.id)
+      fill.woo_customer_id = d.woo_customer_id
+    }
+    if (fill.phone) fill.phone_normalized = normalizePhone(String(fill.phone))
+    if (Object.keys(fill).length) await db.from('customers').update(fill).eq('org_id', org).eq('id', k.id)
+
+    const { error } = await db.from('customers').delete().eq('org_id', org).eq('id', d.id)
+    if (error) throw new Error(error.message)
+  } catch (e) {
+    console.error('mergeCustomers', e)
+    return { error: 'Could not merge. Nothing important was lost: try again.' }
+  }
+  revalidatePath('/customers')
+  revalidatePath(`/customers/${k.id}`)
+  redirect(`/customers/${k.id}?merged=1`)
+}

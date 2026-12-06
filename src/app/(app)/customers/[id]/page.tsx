@@ -11,24 +11,42 @@ import { Avatar, customerName, SourceBadge, StatusPill } from '@/components/ui/s
 import { removeAddress } from '../actions'
 import { AddAddress, EditCustomer } from './forms'
 import { DeleteCustomer } from './delete-customer'
+import { MergeCustomer } from './merge-customer'
+import { isDeliveryLine } from '@/lib/delivery'
 import { ConfirmButton } from '@/components/ui/confirm-button'
 import { DetailHead } from '@/components/ui/page-head'
 
 export const metadata = { title: 'Customer' }
 
-export default async function CustomerPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ merged?: string }> }) {
   const { id } = await params
+  const { merged } = await searchParams
   if (!z.uuid().safeParse(id).success) notFound()
   const member = await requireStaff()
   const supabase = await createClient()
   const tz = member.org.settings.timezone
   const [{ data: c }, { data: orders }, { data: all }] = await Promise.all([
     supabase.from('customers').select('*, customer_addresses ( id, label, line1, line2, town, county, postcode, access_notes, is_default, lat )').eq('org_id', member.org.id).eq('id', id).maybeSingle(),
-    supabase.from('orders').select('id, order_no, status, delivery_date, total_pence, source, order_items ( description, quantity )').eq('org_id', member.org.id).eq('customer_id', id).order('created_at', { ascending: false }).limit(20),
+    supabase.from('orders').select('id, order_no, status, delivery_date, total_pence, source, order_items ( description, quantity, product_id )').eq('org_id', member.org.id).eq('customer_id', id).order('created_at', { ascending: false }).limit(20),
     supabase.from('orders').select('status, payment_status, total_pence').eq('org_id', member.org.id).eq('customer_id', id),
   ])
   if (!c) notFound()
   const name = customerName(c)
+  const admin = member.role === 'owner' || member.role === 'admin'
+  // Possible duplicates: same phone, same email, or same name at the same postcode.
+  const ors = [c.phone_normalized ? `phone_normalized.eq.${c.phone_normalized}` : '', c.email ? `email.eq.${String(c.email).toLowerCase()}` : ''].filter(Boolean)
+  const postcodes = (c.customer_addresses as { postcode: string }[]).map((a) => a.postcode).filter(Boolean)
+  const [{ data: dupByContact }, { data: dupByAddr }] = admin ? await Promise.all([
+    ors.length ? supabase.from('customers').select('id, customer_no, first_name, last_name, company_name, phone, email').eq('org_id', member.org.id).neq('id', c.id).or(ors.join(',')).limit(5) : Promise.resolve({ data: [] }),
+    postcodes.length && c.last_name ? supabase.from('customer_addresses').select('customer_id, customers ( id, customer_no, first_name, last_name, company_name, phone, email )').eq('org_id', member.org.id).neq('customer_id', c.id).in('postcode', postcodes).limit(10) : Promise.resolve({ data: [] }),
+  ]) : [{ data: [] }, { data: [] }]
+  type Dup = { id: string; customer_no: string; first_name: string; last_name: string; company_name: string; phone: string; email: string | null }
+  const dupMap = new Map<string, Dup>()
+  for (const d of (dupByContact ?? []) as Dup[]) dupMap.set(d.id, d)
+  for (const r of (dupByAddr ?? []) as unknown as { customers: Dup }[]) if (r.customers && r.customers.last_name.toLowerCase() === String(c.last_name).toLowerCase()) dupMap.set(r.customers.id, r.customers)
+  const dups = [...dupMap.values()]
+  const dupOrders = dups.length ? await Promise.all(dups.map((d) => supabase.from('orders').select('id', { count: 'exact', head: true }).eq('org_id', member.org.id).eq('customer_id', d.id).then((r) => r.count ?? 0))) : []
+  const last = (orders ?? []).find((o) => o.status !== 'cancelled' && o.order_items.some((i) => i.product_id))
   // Money view for this customer: what was delivered, what came in, what is still owed.
   const live = (all ?? []).filter((o) => o.status !== 'cancelled' && o.status !== 'failed')
   const stats = {
@@ -48,9 +66,25 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
         actions={<>
           {c.phone ? <a href={`tel:${c.phone}`} className="btn2 ib ibl" aria-label={`Call ${name}`}><Icon name="phone" size={18} /><span className="hidden sm:inline">Call</span></a> : null}
           {c.phone ? <a href={waLink(c.phone)} target="_blank" rel="noopener noreferrer" className="btn2 ib ibl" aria-label={`WhatsApp ${name}`}><WaIcon size={18} /><span className="hidden sm:inline">WhatsApp</span></a> : null}
-          {member.role === 'owner' || member.role === 'admin' ? <DeleteCustomer id={c.id} name={name} /> : null}
+          {admin ? <DeleteCustomer id={c.id} name={name} /> : null}
+          {last ? <Link href={`/orders/new?repeat=${last.id}`} className="btn2 ib ibl" aria-label="Order again (copy last order)"><Icon name="repeat" size={18} /><span className="hidden sm:inline">Order again</span></Link> : null}
           <Link href={`/orders/new?customer=${c.id}`} className="btn !px-3.5"><Icon name="plus" size={18} />Order</Link>
         </>} />
+
+      {merged ? <div role="status" className="card px-4 py-3 mb-4 flex items-center gap-2 !bg-[#ECFDF3] !border-[#ABEFC6] text-[#067647] text-sm"><Icon name="check" size={18} />Customers merged. All orders and addresses are now here.</div> : null}
+      {dups.length ? (
+        <section className="card p-4 mb-4 !bg-[#FFFAEB] !border-[#FEDF89]">
+          <h2 className="font-semibold text-[#B54708] flex items-center gap-2 text-sm"><Icon name="merge" size={17} />Same person saved twice?</h2>
+          <ul className="mt-2 flex flex-col gap-2">
+            {dups.map((d, i) => (
+              <li key={d.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 bg-white rounded-xl border border-[#FEDF89] px-3 py-2">
+                <Link href={`/customers/${d.id}`} className="flex-1 min-w-[160px]"><span className="block font-medium text-sm">{customerName(d)} <span className="cap num">{d.customer_no}</span></span><span className="block cap truncate">{[d.phone, d.email, `${dupOrders[i]} order${dupOrders[i] === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</span></Link>
+                <MergeCustomer keep={c.id} drop={d.id} keepName={name} dropName={customerName(d)} orders={dupOrders[i]} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 md:gap-3 mb-4 [&>*]:min-w-0">
         <Tile icon="orders" label="Orders" value={String(stats.orders)} />
@@ -67,7 +101,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
               <ul className="divide-y divide-[#F1F1F2]">
                 {orders.map((o) => (
                   <li key={o.id}><Link href={`/orders/${o.id}`} className="flex items-center gap-3 px-4 md:px-5 py-3 hover:bg-[#FAFAFA]">
-                    <span className="min-w-0 flex-1"><span className="flex items-center gap-2"><b className="num font-semibold whitespace-nowrap">{o.order_no}</b><span className="hidden sm:inline-flex"><SourceBadge source={o.source} /></span></span><span className="block cap truncate">{o.order_items.map((i) => `${i.quantity}× ${i.description}`).join(', ')}</span></span>
+                    <span className="min-w-0 flex-1"><span className="flex items-center gap-2"><b className="num font-semibold whitespace-nowrap">{o.order_no}</b><span className="hidden sm:inline-flex"><SourceBadge source={o.source} /></span></span><span className="block cap truncate">{o.order_items.filter((i) => !isDeliveryLine(i)).map((i) => `${i.quantity}× ${i.description}`).join(', ')}</span></span>
                     <span className="hidden sm:block cap whitespace-nowrap">{formatDay(o.delivery_date, tz)}</span>
                     <StatusPill status={o.status} />
                     <span className="num font-semibold text-right whitespace-nowrap">{formatPence(o.total_pence)}</span>

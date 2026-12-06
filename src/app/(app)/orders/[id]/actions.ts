@@ -1,4 +1,5 @@
 'use server'
+import { DELIVERY_LINE } from '@/lib/delivery'
 import { revalidatePath } from 'next/cache'
 import { syncOrderToWebsite } from '@/lib/woo/write'
 import { redirect } from 'next/navigation'
@@ -122,8 +123,11 @@ export async function updateOrderItems(_prev: ItemsState, form: FormData): Promi
     const charge = opt === 'new' ? p.cylinder_charge_pence : 0
     return { org_id: orgId, order_id: id.data, product_id: p.id, description: p.name, quantity: i.qty, cylinder_option: opt, unit_price_pence: p.price_pence, cylinder_charge_pence: charge, vat_rate: Number(p.vat_rate), line_total_pence: (p.price_pence + charge) * i.qty }
   })
+  // Keep the delivery charge line when the products change.
+  const { data: kept } = await supabase.from('order_items').select('org_id, order_id, product_id, description, quantity, cylinder_option, unit_price_pence, cylinder_charge_pence, vat_rate, line_total_pence').eq('order_id', id.data).eq('org_id', orgId).is('product_id', null).eq('description', DELIVERY_LINE)
+  lines.push(...((kept ?? []) as typeof lines))
   const total = lines.reduce((a, l) => a + l.line_total_pence, 0)
-  const vat = lines.reduce((a, l) => a + vatFromGross(l.line_total_pence, l.vat_rate), 0)
+  const vat = lines.reduce((a, l) => a + vatFromGross(l.line_total_pence, Number(l.vat_rate)), 0)
 
   const { data: before } = await supabase.from('order_items').select('product_id').eq('order_id', id.data).eq('org_id', orgId)
   const { error: delErr } = await supabase.from('order_items').delete().eq('order_id', id.data).eq('org_id', orgId)

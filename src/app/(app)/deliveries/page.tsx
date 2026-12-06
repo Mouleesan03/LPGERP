@@ -11,6 +11,9 @@ import { Icon, WaIcon } from '@/components/ui/icon'
 import { customerName, PaymentPill, StatusPill } from '@/components/ui/status'
 import { SubmitButton } from '@/components/ui/confirm-button'
 import { DeliverButton } from '../orders/[id]/order-actions'
+import { Miles } from '../order-row'
+import { milesFor, nearestRoute } from '@/lib/geo'
+import { depotFrom, fmtMiles, isDeliveryLine } from '@/lib/delivery'
 import { moveOverdueToToday, startRun } from './actions'
 
 export const metadata = { title: 'Delivery run' }
@@ -20,14 +23,14 @@ type Stop = {
   id: string; order_no: string; status: string; delivery_date: string; delivery_slot: string; delivery_notes: string
   payment_plan: string; payment_status: string; total_pence: number; delivery_address: Addr | null
   customers: { first_name: string; last_name: string; company_name: string; phone: string } | null
-  order_items: { description: string; quantity: number; cylinder_option: string | null }[]
+  order_items: { description: string; quantity: number; cylinder_option: string | null; product_id: string | null }[]
+  address_id: string | null; customer_addresses: { lat: number | null; lng: number | null } | null
 }
-const SELECT = 'id, order_no, status, delivery_date, delivery_slot, delivery_notes, payment_plan, payment_status, total_pence, delivery_address, customers ( first_name, last_name, company_name, phone ), order_items ( description, quantity, cylinder_option )'
+const SELECT = 'id, order_no, status, delivery_date, delivery_slot, delivery_notes, payment_plan, payment_status, total_pence, delivery_address, customers ( first_name, last_name, company_name, phone ), order_items ( description, quantity, cylinder_option, product_id ), address_id, customer_addresses ( lat, lng )'
 const OPEN = ['received', 'assigned', 'out_for_delivery']
 
-/** Morning stops first, then afternoon, evening, any time; then by postcode so the route flows. */
+/** Morning stops first, then afternoon, evening, any time. */
 const slotRank = (s: string) => (/morning|am\b/i.test(s) ? 0 : /afternoon|pm\b/i.test(s) ? 1 : /evening/i.test(s) ? 2 : 3)
-const byRoute = (a: Stop, b: Stop) => slotRank(a.delivery_slot) - slotRank(b.delivery_slot) || (a.delivery_address?.postcode ?? '').localeCompare(b.delivery_address?.postcode ?? '')
 
 export default async function DeliveriesPage({ searchParams }: { searchParams: Promise<{ date?: string }> }) {
   const sp = await searchParams
@@ -40,8 +43,18 @@ export default async function DeliveriesPage({ searchParams }: { searchParams: P
     supabase.from('orders').select(SELECT).eq('org_id', member.org.id).eq('delivery_date', date).in('status', [...OPEN, 'delivered', 'failed']),
     date === today ? supabase.from('orders').select('id', { count: 'exact' }).eq('org_id', member.org.id).lt('delivery_date', today).in('status', OPEN) : Promise.resolve({ data: [] }),
   ])
-  const all = (day ?? []) as unknown as Stop[]
-  const togo = all.filter((o) => OPEN.includes(o.status)).sort(byRoute)
+  const all = ((day ?? []) as unknown as Stop[]).map((o) => ({ ...o, order_items: o.order_items.filter((i) => !isDeliveryLine(i)) }))
+  const shop = depotFrom(member.org.settings)
+  const geo = await milesFor(all, shop)
+  // Route: each time slot in turn; inside a slot, always the nearest next stop (starting from the shop).
+  const open = all.filter((o) => OPEN.includes(o.status))
+  const togo: Stop[] = []
+  for (const rank of [0, 1, 2, 3]) {
+    const group = open.filter((o) => slotRank(o.delivery_slot) === rank)
+    const from = togo.length ? geo.get(togo[togo.length - 1])?.point ?? shop : shop
+    togo.push(...nearestRoute(group, (o) => geo.get(o)?.point ?? null, from))
+  }
+  const totalMiles = togo.reduce((a, o) => Math.max(a, geo.get(o)?.miles ?? 0), 0)
   const done = all.filter((o) => !OPEN.includes(o.status))
   const overdue = late?.length ?? 0
   const notStarted = togo.filter((o) => o.status !== 'out_for_delivery').length
@@ -58,7 +71,7 @@ export default async function DeliveriesPage({ searchParams }: { searchParams: P
   const loadRows = [...load.entries()].sort((a, b) => b[1].qty - a[1].qty)
   const toCollect = togo.filter((o) => o.payment_status !== 'paid' && o.payment_plan === 'driver_collects').reduce((a, o) => a + o.total_pence, 0)
   const empties = loadRows.reduce((a, [, l]) => a + l.exchange, 0)
-  const depot = member.org.settings.depot_postcode || 'HP2 7JE'
+  const depot = member.org.settings.depot_postcode || 'HP1 3BP'
   const routes = routeLinks(depot, togo.map((o) => o.delivery_address ?? {}))
   const biz = businessDetails(member.org)
 
@@ -96,7 +109,7 @@ export default async function DeliveriesPage({ searchParams }: { searchParams: P
                     <span className="w-8 h-8 rounded-full bg-[#FFF1E6] text-[#C2410C] font-semibold num flex items-center justify-center flex-none">{n + 1}</span>
                     <div className="flex-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><Link href={`/orders/${o.id}`} className="font-semibold">{name}</Link><StatusPill status={o.status} />{o.delivery_slot && !/^any ?time$/i.test(o.delivery_slot) ? <span className="pill !bg-[#EFF4FF] !text-[#1849A9]">{o.delivery_slot}</span> : null}</div>
-                      <div className="text-sm mt-1">{[a.company !== name ? a.company : "", a.line1, a.line2, a.town].filter(Boolean).join(', ')} <b className="font-semibold">{a.postcode}</b></div>
+                      <div className="text-sm mt-1">{[a.company !== name ? a.company : "", a.line1, a.line2, a.town].filter(Boolean).join(', ')} <span className="whitespace-nowrap"><b className="font-semibold">{a.postcode}</b> <Miles m={geo.get(o)?.miles} /></span></div>
                       {a.access_notes || o.delivery_notes ? <div className="cap mt-1 whitespace-pre-line">{[a.access_notes, o.delivery_notes].filter(Boolean).join('\n')}</div> : null}
                       <ul className="mt-2 text-sm text-[#404040]">{items.map((t) => <li key={t}>{t}</li>)}</ul>
                       <div className="mt-2 flex flex-wrap items-center gap-2"><span className="num font-semibold">{formatPence(o.total_pence)}</span><PaymentPill plan={o.payment_plan} status={o.payment_status} />{collect ? <span className="pill !bg-[#FEF3F2] !text-[#B42318]">Collect payment</span> : null}<span className="cap num ml-auto">{o.order_no}</span></div>
@@ -125,7 +138,7 @@ export default async function DeliveriesPage({ searchParams }: { searchParams: P
               </div>
               {notStarted ? <form action={startRun} className="mb-2"><input type="hidden" name="date" value={date} /><SubmitButton className="btn w-full">Start run ({notStarted})</SubmitButton></form> : null}
               {routes.map((r, i) => <a key={r} href={r} target="_blank" rel="noopener noreferrer" className="btn2 w-full mb-2"><Icon name="pin" size={17} />{routes.length > 1 ? `Route part ${i + 1}` : 'Open route in Google Maps'}</a>)}
-              <p className="cap">Route starts and ends at {depot}. Stops are in the order shown: morning first, then by postcode.</p>
+              <p className="cap">Route starts and ends at {depot}. Stops are in the order shown: morning first, then always the nearest next stop.{totalMiles ? ` Furthest stop about ${fmtMiles(totalMiles)} away.` : ''}</p>
             </section>
             <section className="card p-4 md:p-5">
               <h2 className="h2 mb-3">Load the van</h2>
@@ -150,7 +163,7 @@ export default async function DeliveriesPage({ searchParams }: { searchParams: P
           <h2 className="h2 mb-3">Done</h2>
           <ul className="card divide-y divide-[#F2F2F2]">
             {done.map((o) => (
-              <li key={o.id}><Link href={`/orders/${o.id}`} className="flex items-center gap-3 px-4 py-3"><StatusPill status={o.status} /><span className="font-medium truncate flex-1">{customerName(o.customers)}</span><span className="cap">{o.delivery_address?.postcode}</span><span className="num font-semibold">{formatPence(o.total_pence)}</span></Link></li>
+              <li key={o.id}><Link href={`/orders/${o.id}`} className="flex items-center gap-3 px-4 py-3"><StatusPill status={o.status} /><span className="font-medium truncate flex-1">{customerName(o.customers)}</span><span className="cap">{o.delivery_address?.postcode}</span><Miles m={geo.get(o)?.miles} /><span className="num font-semibold">{formatPence(o.total_pence)}</span></Link></li>
             ))}
           </ul>
         </section>

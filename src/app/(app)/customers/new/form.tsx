@@ -1,6 +1,7 @@
 'use client'
 import Link from 'next/link'
 import { useActionState, useState } from 'react'
+import { keepTyped } from '@/lib/keep-typed'
 import { Icon } from '@/components/ui/icon'
 import { AddressFields, CustomerFields } from '@/components/customers/customer-fields'
 import { createCustomer, type CustomerFormState } from '../actions'
@@ -10,7 +11,7 @@ export function NewCustomerForm() {
   const [allow, setAllow] = useState(false)
   const f = state?.fields ?? {}
   return (
-    <form action={action} className="max-w-3xl">
+    <form onSubmit={keepTyped(action)} className="max-w-3xl">
       {allow ? <input type="hidden" name="allowDuplicate" value="1" /> : null}
       <div className="flex items-center gap-3 mb-5 desk:pr-14">
         <Link href="/customers" className="btn2 ib" aria-label="Back to customers"><Icon name="back" /></Link>

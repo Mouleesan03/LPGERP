@@ -6,15 +6,16 @@ import { z } from 'zod'
 import { requireStaff } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
 import { vatFromGross } from '@/lib/money'
+import { DELIVERY_LINE } from '@/lib/delivery'
 import { addressSchema, customerSchema, fieldErrors, findDuplicate, insertAddress, insertCustomer } from '@/lib/customers'
 
 export type FoundCustomer = {
   id: string; customer_no: string; first_name: string; last_name: string; company_name: string; phone: string
   delivery_instructions: string; is_trade_account: boolean
-  customer_addresses: { id: string; label: string; line1: string; line2: string; town: string; postcode: string; access_notes: string; is_default: boolean }[]
+  customer_addresses: { id: string; label: string; line1: string; line2: string; town: string; postcode: string; access_notes: string; is_default: boolean; lat: number | null; lng: number | null }[]
 }
 
-const CUSTOMER_PICK = 'id, customer_no, first_name, last_name, company_name, phone, delivery_instructions, is_trade_account, customer_addresses ( id, label, line1, line2, town, postcode, access_notes, is_default )'
+const CUSTOMER_PICK = 'id, customer_no, first_name, last_name, company_name, phone, delivery_instructions, is_trade_account, customer_addresses ( id, label, line1, line2, town, postcode, access_notes, is_default, lat, lng )'
 
 /** Typeahead for the order screen: name, phone, email, customer no or postcode. */
 export async function searchCustomers(q: string): Promise<FoundCustomer[]> {
@@ -52,6 +53,7 @@ const orderSchema = z.object({
   notes: z.string().trim().max(1000).default(''),
   slot: z.string().trim().max(80).default(''),
   source: z.enum(['phone', 'manual', 'whatsapp']).default('phone'),
+  deliveryPence: z.number().int().min(0).max(20000).default(0),
 })
 
 export type OrderState = { error?: string; fields?: Record<string, string>; duplicate?: { id: string; name: string } } | undefined
@@ -82,6 +84,11 @@ export async function createOrder(_prev: OrderState, form: FormData): Promise<Or
     const line = (p.price_pence + charge) * i.qty
     return { org_id: orgId, product_id: p.id, description: p.name, quantity: i.qty, cylinder_option: opt, unit_price_pence: p.price_pence, cylinder_charge_pence: charge, vat_rate: Number(p.vat_rate), line_total_pence: line }
   })
+  // Delivery charge (free / £15 / £30 by distance, like the website) goes on as its own line, at the goods' VAT rate.
+  if (o.deliveryPence > 0) {
+    const rate = Math.max(...lines.map((l) => l.vat_rate))
+    lines.push({ org_id: orgId, product_id: null as unknown as string, description: DELIVERY_LINE, quantity: 1, cylinder_option: null, unit_price_pence: o.deliveryPence, cylinder_charge_pence: 0, vat_rate: rate, line_total_pence: o.deliveryPence })
+  }
   const total = lines.reduce((a, l) => a + l.line_total_pence, 0)
   const vat = lines.reduce((a, l) => a + vatFromGross(l.line_total_pence, l.vat_rate), 0)
 

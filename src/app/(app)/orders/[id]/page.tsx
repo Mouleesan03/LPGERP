@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { isDeliveryLine } from '@/lib/delivery'
 import { notFound } from 'next/navigation'
 import { z } from 'zod'
 import { requireStaff } from '@/lib/auth'
@@ -63,7 +64,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const docTitle = documentTitle(o)
   const method = paymentMethodLabel(o.payment_method, o.payment_method_title)
   const paid = o.payment_status === 'paid'
-  const itemLines = o.order_items.map((i: { quantity: number; description: string; cylinder_option: string | null }) => `${i.quantity} × ${i.description}${i.cylinder_option === 'new' ? ' (new cylinder)' : i.cylinder_option === 'exchange' ? ' (collect empty)' : ''}`)
+  const itemLines = o.order_items.filter((i: { product_id: string | null; description: string }) => !isDeliveryLine(i)).map((i: { quantity: number; description: string; cylinder_option: string | null }) => `${i.quantity} × ${i.description}${i.cylinder_option === 'new' ? ' (new cylinder)' : i.cylinder_option === 'exchange' ? ' (collect empty)' : ''}`)
 
   const deliverProps = {
     id: o.id, orderNo: o.order_no, customer: name, signer: o.customers?.company_name ? '' : name, total: o.total_pence, items: itemLines,
@@ -82,6 +83,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
         actions={<>
           {o.customers?.phone ? <a href={`tel:${o.customers.phone}`} className="btn2 ib md:hidden" aria-label={`Call ${name}`}><Icon name="phone" size={18} /></a> : null}
           {o.woo_order_id && storeUrl && env.wooConfigured() ? <a className="btn2 ib ibl" href={`${storeUrl.replace(/\/$/, '')}/wp-admin/post.php?post=${o.woo_order_id}&action=edit`} target="_blank" rel="noopener noreferrer" aria-label="Open in WooCommerce"><Icon name="globe" size={18} /><span className="hidden sm:inline">WooCommerce</span></a> : null}
+          {o.customer_id && o.order_items.some((i: { product_id: string | null }) => i.product_id) ? <Link href={`/orders/new?repeat=${o.id}`} className="btn2 ib ibl" aria-label="Order again (copy this order)"><Icon name="repeat" size={18} /><span className="hidden sm:inline">Order again</span></Link> : null}
           {member.role === 'owner' || member.role === 'admin' ? (
             <form action={deleteOrder}><input type="hidden" name="id" value={o.id} />
               <ConfirmButton className="btn2 ib" title={`Delete ${o.order_no}?`} confirmLabel="Delete" message={`The order, its items and its history will be removed. It will no longer count in Reports. This cannot be undone.${o.woo_order_id ? ' If it is still open on the website, the next sync may bring it back.' : ''}`}>
@@ -97,15 +99,18 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
       <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_300px] lg:grid-cols-[minmax(0,1fr)_340px] items-start">
         <div className="flex flex-col gap-4 min-w-0">
           <section className="card overflow-hidden">
-            <div className="px-4 md:px-5 pt-4 pb-2 flex items-center"><h2 className="h2 flex-1">Items</h2>{['received', 'assigned', 'failed'].includes(o.status) ? <EditItemsButton orderId={o.id} items={o.order_items} products={(catalogue ?? []) as EditProduct[]} /> : null}</div>
+            <div className="px-4 md:px-5 pt-4 pb-2 flex items-center"><h2 className="h2 flex-1">Items</h2>{['received', 'assigned', 'failed'].includes(o.status) ? <EditItemsButton orderId={o.id} items={o.order_items.filter((i: { product_id: string | null; description: string }) => !isDeliveryLine(i))} products={(catalogue ?? []) as EditProduct[]} /> : null}</div>
             <ul>
               {o.order_items.map((i: { id: string; description: string; quantity: number; cylinder_option: string | null; cylinder_charge_pence: number; vat_rate: number; line_total_pence: number; product_id: string | null }) => (
                 <li key={i.id} className="flex items-center gap-3 px-4 md:px-5 py-3 border-t border-[#F1F1F2]">
-                  <span className="num text-sm font-semibold w-8 h-8 rounded-lg bg-[#F4F4F5] flex items-center justify-center flex-none">{i.quantity}×</span>
+                  {isDeliveryLine(i)
+                    ? <span className="w-8 h-8 rounded-lg bg-[#EFF4FF] text-[#1849A9] flex items-center justify-center flex-none"><Icon name="truck" size={16} /></span>
+                    : <span className="num text-sm font-semibold w-8 h-8 rounded-lg bg-[#F4F4F5] flex items-center justify-center flex-none">{i.quantity}×</span>}
                   <span className="flex-1 min-w-0">
                     <span className="block font-medium leading-snug">{i.description}</span>
                     <span className="block cap">
-                      {!i.product_id
+                      {isDeliveryLine(i) ? <>By distance from the shop<span className="hidden sm:inline"> · VAT {Number(i.vat_rate)}%</span></>
+                        : !i.product_id
                         ? <span className="text-[#B54708]">Not linked</span>
                         : <>{i.cylinder_option === 'new' ? `New cylinder +${formatPence(i.cylinder_charge_pence)}` : i.cylinder_option === 'exchange' ? 'Exchange' : 'Part'}<span className="hidden sm:inline"> · VAT {Number(i.vat_rate)}%</span></>}
                     </span>

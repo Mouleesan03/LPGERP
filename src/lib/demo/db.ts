@@ -25,8 +25,10 @@ const REL: Record<string, Record<string, { table: string; local: string; foreign
   orders: {
     customers: { table: 'customers', local: 'customer_id', foreign: 'id', many: false },
     order_items: { table: 'order_items', local: 'id', foreign: 'order_id', many: true },
+    customer_addresses: { table: 'customer_addresses', local: 'address_id', foreign: 'id', many: false },
   },
   customers: { customer_addresses: { table: 'customer_addresses', local: 'id', foreign: 'customer_id', many: true } },
+  customer_addresses: { customers: { table: 'customers', local: 'customer_id', foreign: 'id', many: false } },
   memberships: { organizations: { table: 'organizations', local: 'org_id', foreign: 'id', many: false } },
 }
 

@@ -1,5 +1,6 @@
 'use client'
 import { useActionState, useState } from 'react'
+import { keepTyped } from '@/lib/keep-typed'
 import { AddressFields, CustomerFields } from '@/components/customers/customer-fields'
 import { addAddress, updateCustomer, type CustomerFormState } from '../actions'
 
@@ -25,7 +26,7 @@ export function EditCustomer({ c }: { c: C }) {
     )
   }
   return (
-    <form action={action}>
+    <form onSubmit={keepTyped(action)}>
       <input type="hidden" name="id" value={c.id} />
       <CustomerFields c={c} f={state?.fields} />
       <div className="flex items-center gap-3 mt-4">
@@ -43,7 +44,7 @@ export function AddAddress({ customerId }: { customerId: string }) {
   const [state, action, pending] = useActionState<CustomerFormState, FormData>(async (p, f) => { const r = await addAddress(p, f); if (!r?.error) setOpen(false); return r }, undefined)
   if (!open) return <button type="button" className="btn2 w-full" onClick={() => setOpen(true)}>Add address</button>
   return (
-    <form action={action} className="border-t border-[#F1F1F2] pt-4">
+    <form onSubmit={keepTyped(action)} className="border-t border-[#F1F1F2] pt-4">
       <input type="hidden" name="customer_id" value={customerId} />
       <AddressFields f={state?.fields} />
       <label className="flex items-center gap-2 text-sm mt-3"><input type="checkbox" name="is_default" className="w-4 h-4 accent-[#C2410C]" />Make this the main address</label>

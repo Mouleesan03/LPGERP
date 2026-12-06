@@ -1,8 +1,11 @@
 import { SOURCE_LABEL, statusMeta, PAYMENT_LABEL } from '@/lib/status'
+import { Icon, type IconName } from './icon'
+
+const STATUS_ICON: Record<string, IconName> = { received: 'clock', assigned: 'user', out_for_delivery: 'truck', delivered: 'check', failed: 'alert', cancelled: 'ban' }
 
 export function StatusPill({ status }: { status: string }) {
   const m = statusMeta(status)
-  return <span className="pill" style={{ background: m.bg, color: m.fg }}><span className="dot" style={{ background: m.dot }} />{m.label}</span>
+  return <span className="pill" style={{ background: m.bg, color: m.fg }}>{STATUS_ICON[status] ? <Icon name={STATUS_ICON[status]} size={13} strokeWidth={2.2} className="flex-none -ml-0.5" /> : <span className="dot" style={{ background: m.dot }} />}{m.label}</span>
 }
 
 export function SourceBadge({ source }: { source: string }) {
@@ -16,7 +19,8 @@ export function PaymentPill({ plan, status, short }: { plan: string; status: str
     ? (paid ? 'Paid' : plan === 'on_account' ? 'Account' : plan === 'prepaid' ? 'Unpaid' : 'Collect')
     : paid ? (plan === 'prepaid' ? 'Paid online' : 'Paid') : plan === 'on_account' ? 'On account' : plan === 'prepaid' ? 'Awaiting payment' : 'Pay on delivery'
   const [bg, fg] = paid ? ['#ECFDF3', '#067647'] : plan === 'on_account' ? ['#EFF4FF', '#1849A9'] : ['#FEF3F2', '#B42318']
-  return <span className="pill" style={{ background: bg, color: fg }} title={PAYMENT_LABEL[plan]}>{label}</span>
+  const icon: IconName = paid ? (plan === 'prepaid' ? 'card' : 'check') : plan === 'on_account' ? 'file' : plan === 'prepaid' ? 'clock' : 'coins'
+  return <span className="pill" style={{ background: bg, color: fg }} title={PAYMENT_LABEL[plan]}><Icon name={icon} size={13} strokeWidth={2.2} className="flex-none -ml-0.5" />{label}</span>
 }
 
 const AV = [['#FFEDD5', '#9A3412'], ['#E0F2FE', '#075985'], ['#DCFCE7', '#166534'], ['#F3E8FF', '#6B21A8'], ['#FEF9C3', '#854D0E'], ['#FCE7F3', '#9D174D']]
