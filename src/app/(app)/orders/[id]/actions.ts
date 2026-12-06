@@ -55,7 +55,7 @@ const deliverySchema = z.object({
 
 export type DeliveryState = { ok?: boolean; error?: string } | undefined
 
-/** Driver/office confirms the drop: customer signs on the tablet or phone, payment collected is recorded. */
+/** Confirms the drop. A signature is optional; payment collected is recorded. */
 export async function confirmDelivery(_prev: DeliveryState, form: FormData): Promise<DeliveryState> {
   const member = await requireStaff()
   const p = deliverySchema.safeParse({
@@ -64,7 +64,7 @@ export async function confirmDelivery(_prev: DeliveryState, form: FormData): Pro
   })
   if (!p.success) return { error: 'Signature could not be saved. Clear it and sign again.' }
   const d = p.data
-  if (!d.not_present && (!d.signature || !d.signed_name)) return { error: 'Ask the customer to sign and type their name.' }
+  const signed = !d.not_present && !!d.signature
   const supabase = await createClient()
   const { data: cur } = await supabase.from('orders').select('status, payment_status').eq('org_id', member.org.id).eq('id', d.id).single()
   if (!cur) return { error: 'Order not found.' }
@@ -72,12 +72,12 @@ export async function confirmDelivery(_prev: DeliveryState, form: FormData): Pro
   const now = new Date().toISOString()
   const patch: Record<string, unknown> = {
     status: 'delivered', delivered_at: now,
-    signed_name: d.not_present ? '' : d.signed_name, signature_data: d.not_present ? null : d.signature,
+    signed_name: d.not_present ? '' : d.signed_name, signature_data: signed ? d.signature : null,
   }
   if (d.collected && cur.payment_status !== 'paid') Object.assign(patch, { payment_status: 'paid', payment_method: d.collected, payment_method_title: PAYMENT_METHODS[d.collected], paid_at: now })
   const { error } = await supabase.from('orders').update(patch).eq('org_id', member.org.id).eq('id', d.id)
   if (error) return { error: 'Could not save. Check your signal and try again.' }
-  const note = d.not_present ? `Customer not present${d.note ? `: ${d.note}` : ''}` : `Signed by ${d.signed_name}`
+  const note = [d.not_present ? 'Customer not in' : signed ? `Signed by ${d.signed_name || 'customer'}` : d.signed_name ? `Received by ${d.signed_name}` : 'Delivered', d.note].filter(Boolean).join(': ')
   await supabase.from('order_events').insert({ org_id: member.org.id, order_id: d.id, type: 'status', from_status: cur.status, to_status: 'delivered', note, actor_id: member.userId })
   if (patch.payment_status) await supabase.from('order_events').insert({ org_id: member.org.id, order_id: d.id, type: 'payment', note: `Collected on delivery: ${PAYMENT_METHODS[d.collected]}`, actor_id: member.userId })
   syncOrderToWebsite(member.org.id, member.org.settings, d.id, { delivered: true })

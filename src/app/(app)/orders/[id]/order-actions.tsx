@@ -93,7 +93,8 @@ export function DeliverButton({ id, orderNo, customer, signer, address, items, t
     if (r?.ok) setOpen(false)
     return r
   }, undefined)
-  const missing = !notPresent && !sig ? 'Needs signature' : !notPresent && !name.trim() ? 'Add name' : collect && !collected ? 'Choose payment' : ''
+  const [signing, setSigning] = useState(false)
+  const missing = collect && !collected ? 'Choose payment' : ''
 
   return (
     <>
@@ -106,7 +107,7 @@ export function DeliverButton({ id, orderNo, customer, signer, address, items, t
         </>}>
         <form id={`deliver-${id}`} action={action} className="flex flex-col gap-4">
           <input type="hidden" name="id" value={id} />
-          <input type="hidden" name="signature" value={notPresent ? '' : sig} />
+          <input type="hidden" name="signature" value={notPresent || !signing ? '' : sig} />
           <input type="hidden" name="collected" value={collected === 'none' ? '' : collected} />
 
           <div className="rounded-2xl bg-[#FAFAFA] border border-[#F1F1F2] p-3.5 text-sm">
@@ -123,17 +124,19 @@ export function DeliverButton({ id, orderNo, customer, signer, address, items, t
             </fieldset>
           ) : null}
 
-          {!notPresent ? (
+          {/* Signature is optional: only when the customer wants to sign. */}
+          {!notPresent ? (signing ? (
             <>
               <div>
-                <span className="lbl">Signature</span>
+                <span className="lbl flex items-center">Signature<button type="button" className="ml-auto text-[13px] font-semibold text-[#737373]" onClick={() => { setSigning(false); setSig('') }}>Remove</button></span>
                 <SignaturePad onChange={setSig} />
               </div>
-              <label><span className="lbl">Received by</span><input className="inp" name="signed_name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" placeholder="Name" /></label>
+              <label><span className="lbl">Received by (optional)</span><input className="inp" name="signed_name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" placeholder="Name" /></label>
             </>
           ) : (
-            <label><span className="lbl">Left where?</span><input className="inp" name="note" placeholder="e.g. Side gate" maxLength={300} /></label>
-          )}
+            <button type="button" onClick={() => setSigning(true)} className="flex items-center justify-center gap-2 h-12 rounded-2xl border border-dashed border-[#D4D4D4] text-sm font-semibold text-[#525252] hover:bg-[#FAFAFA]"><Icon name="pen" size={17} />Add customer signature (optional)</button>
+          )) : null}
+          <label><span className="lbl">{notPresent ? 'Left where?' : 'Note (optional)'}</span><input className="inp" name="note" placeholder={notPresent ? 'e.g. Side gate' : 'e.g. Left with neighbour'} maxLength={300} /></label>
           <label className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#FAFAFA] border border-[#F1F1F2] cursor-pointer">
             <span className="text-sm font-semibold">Customer not in</span>
             <input type="checkbox" name="not_present" checked={notPresent} onChange={(e) => setNotPresent(e.target.checked)} className="w-5 h-5 accent-[#C2410C]" />
