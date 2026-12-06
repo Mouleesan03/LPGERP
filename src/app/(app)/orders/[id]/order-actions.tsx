@@ -208,16 +208,16 @@ export function InvoiceShare({ id, orderNo, title, firstName, total, phone, emai
   }
   const copy = async () => { await navigator.clipboard.writeText(publicUrl); setCopied(true); setTimeout(() => setCopied(false), 1800) }
 
-  const tile = 'flex flex-col items-center justify-center gap-1 h-[62px] rounded-2xl border border-[#E5E5E5] bg-white text-[12px] font-semibold text-[#404040] hover:bg-[#FAFAFA] active:scale-[.97] transition'
+  const tile = 'flex flex-col items-center justify-center gap-1 h-[62px] min-w-0 rounded-2xl bg-[#F7F7F8] text-[12px] font-semibold text-[#404040] hover:bg-[#F1F1F2] active:scale-[.97] transition'
   return (
     <section className="card p-4 md:p-5" aria-labelledby="invoice">
-      <div className="flex items-center gap-2.5 mb-3">
-        <Icon name="file" size={20} className="text-[#C2410C]" />
+      <div className="flex items-center gap-2 mb-3">
         <h2 id="invoice" className="h2 flex-1">{title}</h2>
-        {fixVat ? <a href="/settings/business" className="pill !bg-[#FFFAEB] !text-[#B54708] gap-1" title="Add your VAT number so this is a valid VAT invoice"><Icon name="alert" size={12} />VAT no.</a> : null}
-        <a href={pdfUrl} target="_blank" rel="noopener" className="text-sm font-semibold text-[#C2410C] min-h-[40px] flex items-center" aria-label={`Open ${doc} PDF`}>View PDF</a>
+        {fixVat ? <a href="/settings/business" className="w-9 h-9 rounded-full bg-[#FFFAEB] text-[#B54708] flex items-center justify-center" title="Add your VAT number so this is a valid VAT invoice" aria-label="VAT number missing: add it in Settings"><Icon name="alert" size={16} /></a> : null}
+        <button type="button" onClick={copy} className="w-9 h-9 rounded-full hover:bg-[#F4F4F5] flex items-center justify-center text-[#525252]" aria-label="Copy link" title={copied ? 'Copied' : 'Copy link'}><Icon name={copied ? 'check' : 'link'} size={17} className={copied ? 'text-[#067647]' : ''} /></button>
       </div>
       <div className="grid grid-cols-4 gap-2">
+        <a href={pdfUrl} target="_blank" rel="noopener" className={tile} aria-label={`Open ${doc} PDF`}><Icon name="eye" size={20} />View</a>
         <a href={wa} target="_blank" rel="noopener noreferrer" className={tile} aria-label={`Send ${doc} on WhatsApp`}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="#25D366" aria-hidden><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2m5.3 14.1c-.2.6-1.3 1.2-1.8 1.2-.5.1-1 .2-3.3-.7-2.8-1.1-4.6-4-4.7-4.2-.1-.2-1.1-1.5-1.1-2.9s.7-2 1-2.3c.2-.3.5-.3.7-.3h.5c.2 0 .4 0 .6.5l.8 2c.1.2.1.4 0 .5l-.3.5-.4.4c-.1.1-.3.3-.1.6.2.3.7 1.2 1.6 2 1.1 1 2 1.3 2.3 1.4.3.2.5.1.6 0l.9-1.1c.2-.3.4-.2.6-.1l1.9.9c.3.1.5.2.5.3.1.2.1.7-.1 1.3" /></svg>
           WhatsApp
@@ -226,7 +226,6 @@ export function InvoiceShare({ id, orderNo, title, firstName, total, phone, emai
         {shareFiles
           ? <button type="button" onClick={sharePdf} disabled={busy} className={tile} aria-label={`Share ${doc} PDF`}><Icon name="share" size={20} />{busy ? '…' : 'Share'}</button>
           : <a href={`${pdfUrl}?download=1`} className={tile} aria-label={`Download ${doc} PDF`}><Icon name="download" size={20} />PDF</a>}
-        <button type="button" onClick={copy} className={tile} aria-label="Copy invoice link"><Icon name={copied ? 'check' : 'link'} size={20} className={copied ? 'text-[#067647]' : ''} />{copied ? 'Copied' : 'Link'}</button>
       </div>
     </section>
   )

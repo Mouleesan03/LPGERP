@@ -8,7 +8,7 @@ import { mapsLink, routeLinks, waLink } from '@/lib/phone'
 import { businessDetails } from '@/lib/invoice/business'
 import { PageHead } from '@/components/ui/page-head'
 import { Icon, WaIcon } from '@/components/ui/icon'
-import { customerName, PaymentPill, StatusPill } from '@/components/ui/status'
+import { customerName, StatusPill } from '@/components/ui/status'
 import { SubmitButton } from '@/components/ui/confirm-button'
 import { DeliverButton } from '../orders/[id]/order-actions'
 import { Miles } from '../order-row'
@@ -102,27 +102,36 @@ export default async function DeliveriesPage({ searchParams }: { searchParams: P
               const phone = o.customers?.phone ?? ''
               const first = o.customers?.first_name || name.split(' ')[0]
               const collect = o.payment_status !== 'paid' && o.payment_plan === 'driver_collects'
+              const onWay = o.status === 'out_for_delivery'
               const items = o.order_items.map((i) => `${i.quantity} × ${i.description}${i.cylinder_option === 'new' ? ' (new cylinder)' : i.cylinder_option === 'exchange' ? ' (collect empty)' : ''}`)
+              const empties = o.order_items.filter((i) => i.cylinder_option === 'exchange').reduce((x, i) => x + i.quantity, 0)
+              // Access notes and delivery notes are often the same text: show it once.
+              const notes = [...new Set([a.access_notes, o.delivery_notes].map((t) => t?.trim()).filter(Boolean))]
+              const slot = o.delivery_slot && !/^any ?time$/i.test(o.delivery_slot) ? o.delivery_slot.replace(/\s*\(.*\)$/, '') : ''
               return (
                 <li key={o.id} className="card p-4">
-                  <div className="flex items-start gap-3">
-                    <span className="w-8 h-8 rounded-full bg-[#FFF1E6] text-[#C2410C] font-semibold num flex items-center justify-center flex-none">{n + 1}</span>
+                  <Link href={`/orders/${o.id}`} className="flex items-start gap-3">
+                    <span className={`w-9 h-9 rounded-full num font-semibold flex items-center justify-center flex-none ${onWay ? 'bg-[#C2410C] text-white' : 'bg-[#FFF1E6] text-[#C2410C]'}`} title={onWay ? 'On the way' : 'Not started'}>{n + 1}</span>
+                    <span className="flex-1 min-w-0">
+                      <span className="flex items-baseline gap-2"><span className="font-semibold truncate flex-1">{name}</span>{slot ? <span className="cap font-medium whitespace-nowrap flex items-center gap-1"><Icon name="clock" size={13} />{slot}</span> : null}</span>
+                      <span className="block text-[13px] text-[#525252] mt-0.5">{[a.company && a.company !== name ? a.company : '', a.line1, a.town].filter(Boolean).join(', ')} <b className="font-semibold text-ink whitespace-nowrap">{a.postcode}</b> {geo.get(o)?.miles != null ? <span className="text-[#A3A3A3] whitespace-nowrap">· {fmtMiles(geo.get(o)?.miles)}</span> : null}</span>
+                      {notes.length ? <span className="mt-2 flex items-start gap-1.5 text-[13px] text-[#B54708] bg-[#FFFAEB] rounded-lg px-2 py-1.5"><Icon name="alert" size={14} className="mt-0.5 flex-none" /><span className="whitespace-pre-line">{notes.join('\n')}</span></span> : null}
+                      <span className="block text-[13px] text-[#404040] mt-2">{o.order_items.map((i) => `${i.quantity}× ${i.description}`).join(', ')}{empties ? <span className="text-[#737373]"> · {empties} empt{empties === 1 ? 'y' : 'ies'} back</span> : null}</span>
+                      <span className="flex items-center gap-2 mt-2.5">
+                        {collect ? <span className="text-[15px] font-semibold text-[#B42318] flex items-center gap-1.5"><Icon name="coins" size={17} />Collect {formatPence(o.total_pence)}</span>
+                          : <span className="text-[13px] font-medium text-[#067647] flex items-center gap-1.5"><Icon name="check" size={15} strokeWidth={2.4} />{o.payment_status === 'paid' ? 'Paid' : o.payment_plan === 'on_account' ? 'On account' : 'Awaiting payment'} · <span className="num text-[#404040]">{formatPence(o.total_pence)}</span></span>}
+                        <span className="cap num ml-auto">{o.order_no}</span>
+                      </span>
+                    </span>
+                  </Link>
+                  <div className="flex gap-2 mt-3.5">
                     <div className="flex-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><Link href={`/orders/${o.id}`} className="font-semibold">{name}</Link><StatusPill status={o.status} />{o.delivery_slot && !/^any ?time$/i.test(o.delivery_slot) ? <span className="pill !bg-[#EFF4FF] !text-[#1849A9]">{o.delivery_slot}</span> : null}</div>
-                      <div className="text-sm mt-1">{[a.company !== name ? a.company : "", a.line1, a.line2, a.town].filter(Boolean).join(', ')} <span className="whitespace-nowrap"><b className="font-semibold">{a.postcode}</b> <Miles m={geo.get(o)?.miles} /></span></div>
-                      {a.access_notes || o.delivery_notes ? <div className="cap mt-1 whitespace-pre-line">{[a.access_notes, o.delivery_notes].filter(Boolean).join('\n')}</div> : null}
-                      <ul className="mt-2 text-sm text-[#404040]">{items.map((t) => <li key={t}>{t}</li>)}</ul>
-                      <div className="mt-2 flex flex-wrap items-center gap-2"><span className="num font-semibold">{formatPence(o.total_pence)}</span><PaymentPill plan={o.payment_plan} status={o.payment_status} />{collect ? <span className="pill !bg-[#FEF3F2] !text-[#B42318]">Collect payment</span> : null}<span className="cap num ml-auto">{o.order_no}</span></div>
+                      <DeliverButton id={o.id} orderNo={o.order_no} customer={name} signer={o.customers?.company_name ? '' : name} total={o.total_pence} items={items}
+                        address={[a.line1, a.line2, a.town, a.postcode].filter(Boolean).join(', ')} collect={collect} label="Delivered" icon="check" className="!h-12" />
                     </div>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2 mt-3">
-                    <a href={mapsLink(a)} target="_blank" rel="noopener noreferrer" className="btn2 !h-11 !px-2 text-sm"><Icon name="pin" size={17} />Navigate</a>
-                    <a href={phone ? `tel:${phone}` : undefined} aria-disabled={!phone} className={`btn2 !h-11 !px-2 text-sm ${phone ? '' : 'opacity-40 pointer-events-none'}`}><Icon name="phone" size={17} />Call</a>
-                    <a href={phone ? waLink(phone, `Hi ${first}, this is ${biz.name || 'HertsGas'}. Your gas delivery is on the way and should be with you shortly.`) : undefined} target="_blank" rel="noopener noreferrer" aria-disabled={!phone} className={`btn2 !h-11 !px-2 text-sm ${phone ? '' : 'opacity-40 pointer-events-none'}`}><WaIcon size={17} />On my way</a>
-                  </div>
-                  <div className="mt-2">
-                    <DeliverButton id={o.id} orderNo={o.order_no} customer={name} signer={o.customers?.company_name ? '' : name} total={o.total_pence} items={items}
-                      address={[a.line1, a.line2, a.town, a.postcode].filter(Boolean).join(', ')} collect={collect} />
+                    <a href={mapsLink(a)} target="_blank" rel="noopener noreferrer" aria-label={`Navigate to ${a.postcode ?? name}`} title="Navigate" className="btn2 ib !w-12 !h-12"><Icon name="pin" size={19} /></a>
+                    <a href={phone ? `tel:${phone}` : undefined} aria-label={`Call ${name}`} title="Call" aria-disabled={!phone} className={`btn2 ib !w-12 !h-12 ${phone ? '' : 'opacity-40 pointer-events-none'}`}><Icon name="phone" size={19} /></a>
+                    <a href={phone ? waLink(phone, `Hi ${first}, this is ${biz.name || 'HertsGas'}. Your gas delivery is on the way and should be with you shortly.`) : undefined} target="_blank" rel="noopener noreferrer" aria-label={`Tell ${name} you are on the way (WhatsApp)`} title="On my way (WhatsApp)" aria-disabled={!phone} className={`btn2 ib !w-12 !h-12 ${phone ? '' : 'opacity-40 pointer-events-none'}`}><WaIcon size={19} /></a>
                   </div>
                 </li>
               )
@@ -131,17 +140,21 @@ export default async function DeliveriesPage({ searchParams }: { searchParams: P
 
           <aside className="flex flex-col gap-4 order-first md:order-none md:sticky md:top-[76px] desk:top-6">
             <section className="card p-4 md:p-5">
-              <div className="grid grid-cols-3 gap-2 text-center mb-4">
-                <div><div className="num text-xl font-semibold">{togo.length}</div><div className="cap">stops</div></div>
-                <div><div className="num text-xl font-semibold">{empties}</div><div className="cap">empties back</div></div>
-                <div><div className="num text-xl font-semibold">{formatPence(toCollect).replace(/\.00$/, '')}</div><div className="cap">to collect</div></div>
+              <div className="grid grid-cols-3 gap-2 mb-4">
+                {([['route', String(togo.length), 'stops', '#FFF4ED', '#C2410C'], ['repeat', String(empties), 'empties', '#F4F4F5', '#404040'], ['coins', formatPence(toCollect).replace(/\.00$/, ''), 'to collect', toCollect ? '#FEF3F2' : '#ECFDF3', toCollect ? '#B42318' : '#067647']] as const).map(([ic, v, l, bg, fg]) => (
+                  <div key={l} className="rounded-2xl px-1.5 py-2.5 text-center min-w-0" style={{ background: bg, color: fg }}>
+                    <Icon name={ic} size={17} className="mx-auto" />
+                    <div className="num text-base lg:text-lg font-semibold mt-1 leading-tight whitespace-nowrap tracking-tight">{v}</div>
+                    <div className="text-[11px] font-medium opacity-80">{l}</div>
+                  </div>
+                ))}
               </div>
-              {notStarted ? <form action={startRun} className="mb-2"><input type="hidden" name="date" value={date} /><SubmitButton className="btn w-full">Start run ({notStarted})</SubmitButton></form> : null}
+              {notStarted ? <form action={startRun} className="mb-2"><input type="hidden" name="date" value={date} /><SubmitButton className="btn w-full"><Icon name="truck" size={18} />Start run ({notStarted})</SubmitButton></form> : null}
               {routes.map((r, i) => <a key={r} href={r} target="_blank" rel="noopener noreferrer" className="btn2 w-full mb-2"><Icon name="pin" size={17} />{routes.length > 1 ? `Route part ${i + 1}` : 'Open route in Google Maps'}</a>)}
-              <p className="cap">Route starts and ends at {depot}. Stops are in the order shown: morning first, then always the nearest next stop.{totalMiles ? ` Furthest stop about ${fmtMiles(totalMiles)} away.` : ''}</p>
+              <p className="cap flex items-start gap-1.5"><Icon name="flame" size={13} className="mt-0.5 flex-none text-[#C2410C]" />From {depot}, morning first, then nearest next.{totalMiles ? ` Furthest ${fmtMiles(totalMiles)}.` : ''}</p>
             </section>
             <section className="card p-4 md:p-5">
-              <h2 className="h2 mb-3">Load the van</h2>
+              <h2 className="h2 mb-3 flex items-center gap-2"><Icon name="box" size={18} className="text-[#A3A3A3]" />Load the van</h2>
               <ul className="flex flex-col gap-2 text-sm">
                 {loadRows.map(([d, l]) => (
                   <li key={d} className="flex items-baseline gap-2"><span className="num font-semibold w-8">{l.qty}×</span><span className="flex-1 min-w-0">{d}{l.fresh ? <span className="block cap">{l.fresh} new cylinder{l.fresh === 1 ? '' : 's'}{l.exchange ? `, ${l.exchange} exchange` : ''}</span> : null}</span></li>

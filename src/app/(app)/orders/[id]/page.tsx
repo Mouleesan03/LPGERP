@@ -10,8 +10,8 @@ import { statusMeta } from '@/lib/status'
 import { env } from '@/lib/env'
 import { mapsLink, waLink } from '@/lib/phone'
 import { DetailHead } from '@/components/ui/page-head'
-import { Icon, WaIcon } from '@/components/ui/icon'
-import { Avatar, customerName, PaymentPill, SourceBadge, StatusPill } from '@/components/ui/status'
+import { Icon, WaIcon, type IconName } from '@/components/ui/icon'
+import { Avatar, customerName, SourceBadge, StatusPill } from '@/components/ui/status'
 import { deleteOrder, setOrderStatus, updateOrderDetails } from './actions'
 import { ConfirmButton, SubmitButton } from '@/components/ui/confirm-button'
 import { headers } from 'next/headers'
@@ -45,13 +45,17 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const STEPS: string[] = o.status === 'assigned' ? ['received', 'assigned', 'out_for_delivery', 'delivered'] : ['received', 'out_for_delivery', 'delivered']
   const stepIndex = STEPS.indexOf(o.status)
   // The one obvious next move for this order, plus the less common exits
-  const NEXT: Record<string, { to: string; label: string } | undefined> = {
-    received: { to: 'out_for_delivery', label: 'Start delivery' },
-    assigned: { to: 'out_for_delivery', label: 'Mark out for delivery' },
-    out_for_delivery: { to: 'delivered', label: 'Mark delivered' },
-    failed: { to: 'received', label: 'Rebook delivery' },
-    cancelled: { to: 'received', label: 'Reopen order' },
+  const NEXT: Record<string, { to: string; label: string; icon: IconName } | undefined> = {
+    received: { to: 'out_for_delivery', label: 'Start delivery', icon: 'truck' },
+    assigned: { to: 'out_for_delivery', label: 'Start delivery', icon: 'truck' },
+    out_for_delivery: { to: 'delivered', label: 'Delivered', icon: 'check' },
+    failed: { to: 'received', label: 'Rebook delivery', icon: 'repeat' },
+    cancelled: { to: 'received', label: 'Reopen order', icon: 'undo' },
   }
+  const STEP_ICON: Record<string, IconName> = { received: 'clock', assigned: 'user', out_for_delivery: 'truck', delivered: 'box' }
+  const STEP_LABEL: Record<string, string> = { received: 'New', assigned: 'Assigned', out_for_delivery: 'On the way', delivered: 'Delivered' }
+  const mini = 'w-full flex flex-col items-center justify-center gap-1 h-[58px] rounded-2xl bg-[#F7F7F8] text-[12px] font-semibold text-[#525252] hover:bg-[#F1F1F2] active:scale-[.97] transition'
+  const tileCls = 'flex flex-col items-center justify-center gap-1 h-[62px] min-w-0 rounded-2xl bg-[#F7F7F8] text-[12px] font-semibold text-[#404040] hover:bg-[#F1F1F2] active:scale-[.97] transition'
   const primary = NEXT[o.status]
   const canFail = ['received', 'assigned', 'out_for_delivery'].includes(o.status)
   const canCancel = !['delivered', 'cancelled'].includes(o.status)
@@ -70,7 +74,6 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
     id: o.id, orderNo: o.order_no, customer: name, signer: o.customers?.company_name ? '' : name, total: o.total_pence, items: itemLines,
     address: [a.line1, a.line2, a.town, a.postcode].filter(Boolean).join(', '), collect: !paid && o.payment_plan === 'driver_collects',
   }
-  const deliver = <DeliverButton {...deliverProps} />
   const phone = o.customers?.phone ?? ''
   const firstName = o.customers?.first_name || name.split(' ')[0]
 
@@ -128,7 +131,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
 
           <section className="card p-4 md:p-5">
             <h2 className="h2 mb-3">Delivery</h2>
-            <form action={updateOrderDetails} className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-[170px_230px_minmax(0,1fr)_auto] items-end">
+            <form action={updateOrderDetails} className="grid gap-3 grid-cols-1 sm:grid-cols-2 md:grid-cols-1 lg:grid-cols-2 xl:grid-cols-[170px_230px_minmax(0,1fr)_auto] items-end">
               <input type="hidden" name="id" value={o.id} />
               <label><span className="lbl">Date</span><input className="inp" type="date" name="delivery_date" defaultValue={o.delivery_date ?? ''} required /></label>
               <label><span className="lbl flex items-center gap-1">Time{o.source === 'woocommerce' && o.delivery_slot ? <Icon name="globe" size={13} className="text-[#6941C6]" /> : null}</span><input className="inp" name="delivery_slot" list="slots" defaultValue={o.delivery_slot ?? ''} maxLength={80} placeholder="Any time" /></label>
@@ -169,71 +172,70 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
         </div>
 
         <aside className="flex flex-col gap-4 order-first md:order-none md:sticky md:top-[76px] desk:top-6">
-          <section className="card p-4 md:p-5" aria-labelledby="progress">
-            <h2 id="progress" className="h2 mb-4">Progress</h2>
+          {/* Status + the one next step */}
+          <section className="card p-4 md:p-5" aria-label="Order progress">
             {o.status === 'failed' || o.status === 'cancelled' ? (
-              <p className="text-sm mb-4 px-3 py-2.5 rounded-xl flex items-center gap-2" style={{ background: statusMeta(o.status).bg, color: statusMeta(o.status).fg }}><Icon name={o.status === 'failed' ? 'alert' : 'x'} size={16} />{o.status === 'failed' ? 'Delivery failed' : 'Cancelled'}</p>
+              <p className="text-sm font-semibold mb-4 px-3 py-3 rounded-2xl flex items-center gap-2" style={{ background: statusMeta(o.status).bg, color: statusMeta(o.status).fg }}><Icon name={o.status === 'failed' ? 'alert' : 'ban'} size={18} />{o.status === 'failed' ? 'Delivery failed' : 'Order cancelled'}</p>
             ) : (
-              <ol className="flex items-start mb-5" aria-label="Order progress">
+              <ol className="flex items-start mb-5">
                 {STEPS.map((s, i) => {
-                  const done = i <= stepIndex
+                  const done = i < stepIndex || o.status === 'delivered'
+                  const now = i === stepIndex && o.status !== 'delivered'
                   return (
                     <li key={s} className="flex-1 flex flex-col items-center relative text-center" aria-current={i === stepIndex ? 'step' : undefined}>
-                      {i > 0 ? <span className="absolute top-[11px] right-1/2 w-full h-0.5" style={{ background: i <= stepIndex ? '#C2410C' : '#E5E5E5' }} /> : null}
-                      <span className="relative z-10 w-6 h-6 rounded-full flex items-center justify-center border-2" style={done ? { background: '#C2410C', borderColor: '#C2410C', color: '#fff' } : { background: '#fff', borderColor: '#E5E5E5' }}>{done ? <Icon name="check" size={13} strokeWidth={3} /> : null}</span>
-                      <span className={`mt-1.5 text-[11px] leading-tight ${i === stepIndex ? 'font-semibold' : 'text-[#737373]'}`}>{statusMeta(s).label}</span>
+                      {i > 0 ? <span className="absolute top-[17px] right-1/2 w-full h-[3px] rounded-full" style={{ background: i <= stepIndex ? '#C2410C' : '#EDEDED' }} /> : null}
+                      <span className={`relative z-10 w-9 h-9 rounded-full flex items-center justify-center ${now ? 'ring-4 ring-[#C2410C]/15' : ''}`} style={done || now ? { background: '#C2410C', color: '#fff' } : { background: '#F4F4F5', color: '#A3A3A3' }}>
+                        <Icon name={done ? 'check' : (STEP_ICON[s] ?? 'clock')} size={17} strokeWidth={done ? 2.6 : 2} />
+                      </span>
+                      <span className={`mt-1.5 text-[11px] leading-tight ${now ? 'font-semibold text-ink' : 'text-[#737373]'}`}>{STEP_LABEL[s] ?? statusMeta(s).label}</span>
                     </li>
                   )
                 })}
               </ol>
             )}
-            {o.status === 'out_for_delivery' ? deliver : primary ? (
+            {o.status === 'out_for_delivery' ? <DeliverButton {...deliverProps} label="Delivered" icon="check" /> : primary ? (
               <div className="flex flex-col gap-2">
-                <form action={setOrderStatus}><input type="hidden" name="id" value={o.id} /><input type="hidden" name="status" value={primary.to} /><SubmitButton className="btn w-full">{primary.label}</SubmitButton></form>
-                {o.status === 'received' || o.status === 'assigned' ? <DeliverButton {...deliverProps} secondary label="Already delivered" /> : null}
+                <form action={setOrderStatus}><input type="hidden" name="id" value={o.id} /><input type="hidden" name="status" value={primary.to} /><SubmitButton className="btn w-full"><Icon name={primary.icon} size={18} />{primary.label}</SubmitButton></form>
+                {o.status === 'received' || o.status === 'assigned' ? <DeliverButton {...deliverProps} secondary label="Already delivered" icon="check" /> : null}
               </div>
-            ) : <p className="cap text-center">Delivered. Nothing more to do.</p>}
+            ) : <p className="text-sm font-medium text-[#067647] flex items-center justify-center gap-1.5 py-1"><Icon name="check" size={16} strokeWidth={2.4} />Delivered{o.delivered_at ? ` · ${formatDateTime(o.delivered_at, tz)}` : ''}</p>}
             {canFail || canCancel || canStepBack ? (
-              <div className="flex gap-2 mt-2">
-                {canStepBack ? <form action={setOrderStatus} className="flex-1"><input type="hidden" name="id" value={o.id} /><input type="hidden" name="status" value={STEPS[stepIndex - 1]} /><SubmitButton className="btn2 w-full text-sm !px-2" pendingText="…" label={`Back to ${statusMeta(STEPS[stepIndex - 1]).label.toLowerCase()}`}><Icon name="back" size={16} />Back</SubmitButton></form> : null}
-                {canFail ? <form action={setOrderStatus} className="flex-1"><input type="hidden" name="id" value={o.id} /><input type="hidden" name="status" value="failed" /><SubmitButton className="btn2 w-full text-sm !px-2 text-[#B42318]" pendingText="…" label="Delivery failed"><Icon name="alert" size={16} />Failed</SubmitButton></form> : null}
-                {canCancel ? <form action={setOrderStatus} className="flex-1"><input type="hidden" name="id" value={o.id} /><input type="hidden" name="status" value="cancelled" /><ConfirmButton message={`Cancel order ${o.order_no}? The customer will not get a delivery.`} className="btn2 w-full text-sm !px-2 text-[#737373]"><Icon name="x" size={16} />Cancel</ConfirmButton></form> : null}
+              <div className="grid grid-cols-3 gap-2 mt-3">
+                {canStepBack ? <form action={setOrderStatus}><input type="hidden" name="id" value={o.id} /><input type="hidden" name="status" value={STEPS[stepIndex - 1]} /><SubmitButton className={mini} pendingText="…" label={`Back to ${statusMeta(STEPS[stepIndex - 1]).label.toLowerCase()}`}><Icon name="undo" size={18} />Undo</SubmitButton></form> : <span />}
+                {canFail ? <form action={setOrderStatus}><input type="hidden" name="id" value={o.id} /><input type="hidden" name="status" value="failed" /><SubmitButton className={`${mini} !text-[#B42318]`} pendingText="…" label="Delivery failed"><Icon name="alert" size={18} />Failed</SubmitButton></form> : <span />}
+                {canCancel ? <form action={setOrderStatus}><input type="hidden" name="id" value={o.id} /><input type="hidden" name="status" value="cancelled" /><ConfirmButton message={`Cancel order ${o.order_no}? The customer will not get a delivery.`} className={mini}><Icon name="ban" size={18} />Cancel</ConfirmButton></form> : <span />}
               </div>
             ) : null}
           </section>
 
-          <section className="card p-4 md:p-5" aria-labelledby="payment">
+          {/* Money */}
+          <section className="card p-4 md:p-5" aria-label="Payment">
             <div className="flex items-center gap-3">
-              <div className="flex-1 min-w-0"><div id="payment" className="cap">Payment</div><div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1"><span className="num text-lg font-semibold">{formatPence(o.total_pence)}</span><PaymentPill plan={o.payment_plan} status={o.payment_status} /></div></div>
-              {!paid ? <MarkPaidButton id={o.id} total={o.total_pence} /> : <span className="w-9 h-9 rounded-full bg-[#ECFDF3] text-[#067647] flex items-center justify-center"><Icon name="check" size={18} /></span>}
-            </div>
-            {method || o.paid_at ? (
-              <div className="mt-3 pt-3 border-t border-[#F1F1F2] flex items-center gap-2 text-sm min-w-0">
-                <Icon name={o.source === 'woocommerce' ? 'globe' : 'card'} size={16} className="text-[#737373] flex-none" />
-                <span className="font-medium truncate" title={o.source === 'woocommerce' ? 'Paid at website checkout' : undefined}>{method || 'Paid'}</span>
-                {o.paid_at ? <span className="cap ml-auto whitespace-nowrap flex items-center gap-1"><Icon name="clock" size={13} />{formatDateTime(o.paid_at, tz)}</span> : null}
+              <span className={`w-11 h-11 rounded-2xl flex items-center justify-center flex-none ${paid ? 'bg-[#ECFDF3] text-[#067647]' : o.payment_plan === 'on_account' ? 'bg-[#EFF4FF] text-[#1849A9]' : 'bg-[#FEF3F2] text-[#B42318]'}`}><Icon name={paid ? 'check' : o.payment_plan === 'on_account' ? 'file' : 'coins'} size={20} /></span>
+              <div className="flex-1 min-w-0">
+                <div className="num text-xl font-semibold leading-tight">{formatPence(o.total_pence)}</div>
+                <div className={`text-[13px] font-medium truncate ${paid ? 'text-[#067647]' : o.payment_plan === 'on_account' ? 'text-[#1849A9]' : 'text-[#B42318]'}`}>{paid ? (method || 'Paid') : o.payment_plan === 'on_account' ? 'On account' : o.payment_plan === 'prepaid' ? 'Awaiting payment' : 'Collect on delivery'}{paid && o.paid_at ? <span className="text-[#A3A3A3] font-normal"> · {formatDateTime(o.paid_at, tz)}</span> : null}</div>
               </div>
-            ) : null}
+              {!paid ? <MarkPaidButton id={o.id} total={o.total_pence} /> : null}
+            </div>
           </section>
+
           {o.status !== 'cancelled' ? (
             <InvoiceShare id={o.id} orderNo={o.order_no} title={docTitle} firstName={o.customers?.first_name || name.split(' ')[0]} total={o.total_pence}
               phone={o.customers?.phone ?? ''} email={o.customers?.email ?? ''} publicUrl={publicInvoiceUrl} business={biz.name} fixVat={!biz.vat_no && (member.role === 'owner' || member.role === 'admin')} />
           ) : null}
-          <section className="card p-4 md:p-5">
-            <h2 className="h2 mb-3">Customer</h2>
-            <Link href={`/customers/${o.customers?.id}`} className="flex items-center gap-3"><Avatar name={name} size={44} /><span><span className="block font-semibold">{name}</span><span className="block cap">{o.customers?.customer_no}</span></span><Icon name="chev" size={18} className="ml-auto text-[#A3A3A3]" /></Link>
-            <div className="mt-4 flex flex-col gap-2 text-sm">
-              {phone ? <a href={`tel:${phone}`} className="flex items-center gap-2.5"><Icon name="phone" size={17} className="text-[#737373]" />{phone}</a> : null}
-              {o.customers?.email ? <a href={`mailto:${o.customers.email}`} className="flex items-center gap-2.5 break-all"><Icon name="mail" size={17} className="text-[#737373]" />{o.customers.email}</a> : null}
-              <div className="flex items-start gap-2.5"><Icon name="pin" size={17} className="text-[#737373] mt-0.5" /><span>{[a.company, a.line1, a.line2, a.town].filter(Boolean).join(', ')} <b className="font-semibold">{a.postcode}</b>{a.access_notes ? <span className="block cap">{a.access_notes}</span> : null}</span></div>
-            </div>
-            <div className="grid grid-cols-3 gap-2 mt-4">
-              <a href={phone ? `tel:${phone}` : undefined} aria-disabled={!phone} className={`btn2 !h-11 !px-2 text-sm ${phone ? '' : 'opacity-40 pointer-events-none'}`}><Icon name="phone" size={17} />Call</a>
-              <a href={phone ? waLink(phone, o.status === 'out_for_delivery' ? `Hi ${firstName}, this is ${biz.name || 'HertsGas'}. Your gas delivery (${o.order_no}) is on the way.` : `Hi ${firstName}, this is ${biz.name || 'HertsGas'} about your order ${o.order_no}.`) : undefined} target="_blank" rel="noopener noreferrer" aria-disabled={!phone} className={`btn2 !h-11 !px-2 text-sm ${phone ? '' : 'opacity-40 pointer-events-none'}`}><WaIcon size={17} />WhatsApp</a>
-              <a href={mapsLink(a)} target="_blank" rel="noopener noreferrer" className="btn2 !h-11 !px-2 text-sm"><Icon name="pin" size={17} />Map</a>
+
+          {/* Customer */}
+          <section className="card p-4 md:p-5" aria-label="Customer">
+            <Link href={`/customers/${o.customers?.id}`} className="flex items-center gap-3"><Avatar name={name} size={44} /><span className="min-w-0 flex-1"><span className="block font-semibold truncate">{name}</span><span className="block cap truncate">{phone || o.customers?.customer_no}</span></span><Icon name="chev" size={18} className="text-[#A3A3A3]" /></Link>
+            <div className="mt-3 flex items-start gap-2.5 text-sm text-[#404040]"><Icon name="pin" size={17} className="text-[#A3A3A3] mt-0.5 flex-none" /><span>{[a.company !== name ? a.company : '', a.line1, a.line2, a.town].filter(Boolean).join(', ')} <b className="font-semibold">{a.postcode}</b>{a.access_notes ? <span className="block cap">{a.access_notes}</span> : null}</span></div>
+            <div className="grid grid-cols-4 gap-2 mt-4">
+              <a href={phone ? `tel:${phone}` : undefined} aria-disabled={!phone} aria-label={`Call ${name}`} className={`${tileCls} ${phone ? '' : 'opacity-40 pointer-events-none'}`}><Icon name="phone" size={20} />Call</a>
+              <a href={phone ? waLink(phone, o.status === 'out_for_delivery' ? `Hi ${firstName}, this is ${biz.name || 'HertsGas'}. Your gas delivery (${o.order_no}) is on the way.` : `Hi ${firstName}, this is ${biz.name || 'HertsGas'} about your order ${o.order_no}.`) : undefined} target="_blank" rel="noopener noreferrer" aria-disabled={!phone} className={`${tileCls} ${phone ? '' : 'opacity-40 pointer-events-none'}`}><WaIcon size={20} />WhatsApp</a>
+              <a href={o.customers?.email ? `mailto:${o.customers.email}` : undefined} aria-disabled={!o.customers?.email} className={`${tileCls} ${o.customers?.email ? '' : 'opacity-40 pointer-events-none'}`}><Icon name="mail" size={20} />Email</a>
+              <a href={mapsLink(a)} target="_blank" rel="noopener noreferrer" className={tileCls}><Icon name="pin" size={20} />Map</a>
             </div>
           </section>
-
         </aside>
       </div>
     </>
