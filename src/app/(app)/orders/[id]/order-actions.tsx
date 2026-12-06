@@ -1,5 +1,6 @@
 'use client'
 import { useActionState, useEffect, useRef, useState, useSyncExternalStore, useTransition } from 'react'
+import { waNumber } from '@/lib/phone'
 import { Icon } from '@/components/ui/icon'
 import { Modal } from '@/components/ui/modal'
 import { MANUAL_METHODS, PAYMENT_METHODS } from '@/lib/payments'
@@ -79,8 +80,8 @@ function SignaturePad({ onChange }: { onChange: (dataUrl: string) => void }) {
 
 // ───────────────────────── Confirm delivery ─────────────────────────
 
-export function DeliverButton({ id, orderNo, customer, signer, address, items, total, collect }: {
-  id: string; orderNo: string; customer: string; signer: string; address: string; items: string[]; total: number; collect: boolean
+export function DeliverButton({ id, orderNo, customer, signer, address, items, total, collect, secondary = false, label = 'Mark delivered' }: {
+  id: string; orderNo: string; customer: string; signer: string; address: string; items: string[]; total: number; collect: boolean; secondary?: boolean; label?: string
 }) {
   const [open, setOpen] = useState(false)
   const [sig, setSig] = useState('')
@@ -96,7 +97,7 @@ export function DeliverButton({ id, orderNo, customer, signer, address, items, t
 
   return (
     <>
-      <button type="button" className="btn w-full" onClick={() => setOpen(true)}><Icon name="pen" size={18} />Mark delivered</button>
+      <button type="button" className={secondary ? 'btn2 w-full' : 'btn w-full'} onClick={() => setOpen(true)}><Icon name="pen" size={18} />{label}</button>
       <Modal open={open} onClose={() => !pending && setOpen(false)} size="md" title="Confirm delivery" subtitle={`${orderNo} · ${customer}`}
         footer={<>
           {state?.error ? <span role="alert" className="text-sm text-[#B42318] w-full md:flex-1">{state.error}</span> : missing ? <span className="cap w-full md:flex-1">{missing}</span> : <span className="hidden md:block md:flex-1" />}
@@ -181,12 +182,6 @@ const subscribe = () => () => {}
 const canShareFiles = () => typeof navigator !== 'undefined' && !!navigator.canShare && navigator.canShare({ files: [new File([''], 'x.pdf', { type: 'application/pdf' })] })
 
 /** UK numbers → WhatsApp's international format (07700 900101 → 447700900101). */
-function waNumber(phone: string) {
-  const d = phone.replace(/\D/g, '')
-  if (d.startsWith('44')) return d
-  if (d.startsWith('0')) return `44${d.slice(1)}`
-  return d
-}
 
 export function InvoiceShare({ id, orderNo, title, firstName, total, phone, email, publicUrl, business, fixVat }: {
   id: string; orderNo: string; title: string; firstName: string; total: number; phone: string; email: string; publicUrl: string; business: string; fixVat?: boolean

@@ -21,13 +21,14 @@ export default async function TodayPage() {
   const today = todayIn(tz)
   const org = member.org.id
 
-  const [todays, waiting, web, failed, unmapped, failedSync] = await Promise.all([
+  const [todays, waiting, web, failed, unmapped, failedSync, late] = await Promise.all([
     supabase.from('orders').select(ORDER_LIST_SELECT).eq('org_id', org).eq('delivery_date', today).neq('status', 'cancelled').order('created_at'),
     supabase.from('orders').select('id', { count: 'exact', head: true }).eq('org_id', org).eq('status', 'received'),
     supabase.from('orders').select('id', { count: 'exact', head: true }).eq('org_id', org).eq('source', 'woocommerce').gte('created_at', `${today}T00:00:00`),
     supabase.from('orders').select('id', { count: 'exact', head: true }).eq('org_id', org).eq('status', 'failed'),
     supabase.from('orders').select('id', { count: 'exact', head: true }).eq('org_id', org).eq('has_unmapped_items', true).in('status', ['received', 'assigned']),
     supabase.from('woo_sync_events').select('id', { count: 'exact', head: true }).eq('org_id', org).eq('status', 'failed'),
+    supabase.from('orders').select('id', { count: 'exact', head: true }).eq('org_id', org).lt('delivery_date', today).in('status', ['received', 'assigned', 'out_for_delivery']),
   ])
 
   const rows = (todays.data ?? []) as unknown as OrderListItem[]
@@ -41,7 +42,8 @@ export default async function TodayPage() {
   // Work that needs a person, most urgent first. Only shown when there is something to do.
   type Attention = { label: string; count: number; href: string; icon: IconName; tone: 'red' | 'amber' }
   const attention = ([
-    { label: 'Today: no driver yet', count: notAssigned, href: '/orders?when=today&status=received', icon: 'planning', tone: 'amber' },
+    { label: 'Overdue: not delivered', count: late.count ?? 0, href: '/orders?when=late', icon: 'alert', tone: 'red' },
+    { label: 'Today: not started', count: notAssigned, href: '/deliveries', icon: 'planning', tone: 'amber' },
     { label: 'Failed: rebook', count: failed.count ?? 0, href: '/orders?status=failed', icon: 'alert', tone: 'red' },
     { label: 'Web items to check', count: unmapped.count ?? 0, href: '/orders?check=1', icon: 'globe', tone: 'amber' },
     { label: 'Sync problems', count: failedSync.count ?? 0, href: '/settings/woocommerce', icon: 'sync', tone: 'red' },
@@ -58,7 +60,7 @@ export default async function TodayPage() {
       </PageHead>
 
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 mb-4">
-        <Link href="/orders?when=today" className="card p-4 md:p-5 col-span-2 md:col-span-3 lg:col-span-2 hover:border-[#E5E5E5]">
+        <Link href="/deliveries" className="card p-4 md:p-5 col-span-2 md:col-span-3 lg:col-span-2 hover:border-[#E5E5E5]">
           <div className="flex items-baseline"><span className="cap font-medium flex-1">Deliveries today</span><span className="cap">{by('delivered')}/{rows.length} done</span></div>
           <div className="num text-[30px] lg:text-[32px] font-semibold tracking-tight mt-1">{rows.length}</div>
           <div className="mt-2.5 h-2 rounded-full bg-[#F1F1F2] flex overflow-hidden" role="img" aria-label={FLOW.map((s) => `${by(s)} ${statusMeta(s).label.toLowerCase()}`).join(', ')}>
@@ -69,7 +71,7 @@ export default async function TodayPage() {
           </div>
         </Link>
         <div className="col-span-2 md:col-span-3 lg:col-span-3 grid grid-cols-3 gap-3">
-          <Stat href="/orders?status=received" icon="planning" label="Waiting" full="Waiting for a driver" value={String(waiting.count ?? 0)} />
+          <Stat href="/orders?status=received" icon="planning" label="Waiting" full="Not started yet" value={String(waiting.count ?? 0)} />
           <Stat href="/orders?source=woocommerce" icon="globe" label="Web today" full="Website orders today" value={String(web.count ?? 0)} />
           <Stat href="/orders?when=today" icon="finance" label="Due today" full={toCollect ? `Value due today, ${compact(toCollect)} to collect` : 'Value due today'} value={compact(value)} />
         </div>

@@ -12,4 +12,4 @@ export const statusMeta = (s: string) => ORDER_STATUSES.find((x) => x.value === 
 
 export const SOURCE_LABEL: Record<string, string> = { manual: 'MANUAL', phone: 'PHONE', woocommerce: 'WEB', whatsapp: 'WHATSAPP' }
 
-export const PAYMENT_LABEL: Record<string, string> = { driver_collects: 'Driver collects', prepaid: 'Paid online', on_account: 'On account' }
+export const PAYMENT_LABEL: Record<string, string> = { driver_collects: 'Pay on delivery', prepaid: 'Paid online', on_account: 'On account' }

@@ -5,7 +5,8 @@ import { requireStaff } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
 import { formatPence } from '@/lib/money'
 import { formatDay } from '@/lib/dates'
-import { Icon, type IconName } from '@/components/ui/icon'
+import { Icon, WaIcon, type IconName } from '@/components/ui/icon'
+import { waLink } from '@/lib/phone'
 import { Avatar, customerName, SourceBadge, StatusPill } from '@/components/ui/status'
 import { removeAddress } from '../actions'
 import { AddAddress, EditCustomer } from './forms'
@@ -46,6 +47,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
         sub={<>{c.customer_no}{c.phone ? <> · {c.phone}</> : null}</>}
         actions={<>
           {c.phone ? <a href={`tel:${c.phone}`} className="btn2 ib ibl" aria-label={`Call ${name}`}><Icon name="phone" size={18} /><span className="hidden sm:inline">Call</span></a> : null}
+          {c.phone ? <a href={waLink(c.phone)} target="_blank" rel="noopener noreferrer" className="btn2 ib ibl" aria-label={`WhatsApp ${name}`}><WaIcon size={18} /><span className="hidden sm:inline">WhatsApp</span></a> : null}
           {member.role === 'owner' || member.role === 'admin' ? <DeleteCustomer id={c.id} name={name} /> : null}
           <Link href={`/orders/new?customer=${c.id}`} className="btn !px-3.5"><Icon name="plus" size={18} />Order</Link>
         </>} />

@@ -7,13 +7,14 @@ import { normalizePhone } from '@/lib/phone'
 import { Icon } from '@/components/ui/icon'
 import { PageHead, Empty } from '@/components/ui/page-head'
 import { OrderList, ORDER_LIST_SELECT, type OrderListItem } from '../order-row'
+import { BulkBar } from './bulk-bar'
 import { DateFilter } from './date-filter'
 
 export const metadata = { title: 'Orders' }
 
 type SP = Promise<{ status?: string; q?: string; source?: string; when?: string; date?: string; check?: string; page?: string }>
 const addDays = (iso: string, n: number) => new Date(Date.parse(`${iso}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10)
-const WHEN: [string, string][] = [['', 'Any day'], ['today', 'Today'], ['tomorrow', 'Tomorrow'], ['week', 'Next 7 days']]
+const WHEN: [string, string][] = [['', 'Any day'], ['late', 'Overdue'], ['today', 'Today'], ['tomorrow', 'Tomorrow'], ['week', 'Next 7 days']]
 const PAGE = 50
 
 export default async function OrdersPage({ searchParams }: { searchParams: SP }) {
@@ -33,6 +34,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: SP })
   const date = /^\d{4}-\d{2}-\d{2}$/.test(sp.date ?? '') ? sp.date! : ''
   if (date) query = query.eq('delivery_date', date)
   else if (sp.when === 'today') query = query.eq('delivery_date', today)
+  else if (sp.when === 'late') query = query.lt('delivery_date', today).in('status', ['received', 'assigned', 'out_for_delivery'])
   else if (sp.when === 'tomorrow') query = query.eq('delivery_date', addDays(today, 1))
   else if (sp.when === 'week') query = query.gte('delivery_date', today).lte('delivery_date', addDays(today, 6))
   if (sp.check === '1') query = query.eq('has_unmapped_items', true)
@@ -61,7 +63,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: SP })
   ORDER_STATUSES.forEach((s, i) => { tabCount[s.value] = cEach[i].count ?? 0 })
   const orders = (data ?? []) as unknown as OrderListItem[]
 
-  const tabs = [{ value: 'open', label: 'Open' }, ...ORDER_STATUSES.map((s) => ({ value: s.value, label: s.label }))]
+  // No drivers yet: the Assigned tab only shows when an order is actually assigned
+  const tabs = [{ value: 'open', label: 'Open' }, ...ORDER_STATUSES.filter((s) => s.value !== 'assigned' || tabCount.assigned || status === 'assigned').map((s) => ({ value: s.value, label: s.label }))]
   const href = (patch: Record<string, string | undefined>) => {
     const p = new URLSearchParams()
     const merged = { status: sp.status, q: sp.q, source: sp.source, when: sp.when, date: sp.date, check: sp.check, ...patch }
@@ -101,7 +104,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: SP })
         </div>
       ) : null}
 
-      {orders.length ? <OrderList orders={orders} tz={tz} /> : <Empty title={q ? 'No matching orders' : 'Nothing here'} body={q ? `Nothing found for “${q}”.` : 'Orders will show here as they come in.'} />}
+      <BulkBar today={today} />
+      {orders.length ? <OrderList orders={orders} tz={tz} selectable={status !== 'delivered' && status !== 'cancelled'} /> : <Empty title={q ? 'No matching orders' : 'Nothing here'} body={q ? `Nothing found for “${q}”.` : 'Orders will show here as they come in.'} />}
 
       {(count ?? 0) > PAGE ? (
         <div className="flex justify-center gap-2 mt-5">

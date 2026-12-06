@@ -20,7 +20,7 @@ export function CustomerFields({ c = {}, f = {} }: { c?: C; f?: Record<string, s
         : <input type="hidden" name="company_name" value={c.company_name ?? ''} />}
       <label><span className="lbl">Phone</span><input className="inp" name="phone" type="tel" defaultValue={c.phone} required aria-invalid={!!f.phone} /><Err m={f.phone} /></label>
       <label><span className="lbl">Email</span><input className="inp" name="email" type="email" defaultValue={c.email ?? ''} aria-invalid={!!f.email} /><Err m={f.email} /></label>
-      <label className="sm:col-span-2"><span className="lbl">Delivery instructions (shown to drivers)</span><input className="inp" name="delivery_instructions" defaultValue={c.delivery_instructions} maxLength={500} /></label>
+      <label className="sm:col-span-2"><span className="lbl">Delivery instructions (shown on every delivery)</span><input className="inp" name="delivery_instructions" defaultValue={c.delivery_instructions} maxLength={500} /></label>
       <label className="sm:col-span-2"><span className="lbl">Internal notes (office only)</span><textarea className="inp !h-auto py-2.5 min-h-[64px]" name="internal_notes" defaultValue={c.internal_notes} maxLength={1000} /></label>
       {type === 'trade'
         ? <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" name="is_trade_account" defaultChecked={c.is_trade_account} className="w-4 h-4 accent-[#C2410C]" />Trade account (pays monthly on account)</label>

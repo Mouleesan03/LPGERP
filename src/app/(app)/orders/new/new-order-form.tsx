@@ -204,11 +204,11 @@ export function NewOrderForm({ products, suggestedDate, cutoff, preset }: { prod
           <div>
             <span className="lbl">Payment</span>
             <div className="seg w-full" role="radiogroup" aria-label="Payment">
-              {([['driver_collects', 'Driver collects'], ['prepaid', 'Paid'], ['on_account', 'Account']] as const).map(([v, l]) => <button key={v} type="button" role="radio" aria-checked={plan === v} className="flex-1" onClick={() => setPlan(v)}>{l}</button>)}
+              {([['driver_collects', 'On delivery'], ['prepaid', 'Paid'], ['on_account', 'Account']] as const).map(([v, l]) => <button key={v} type="button" role="radio" aria-checked={plan === v} className="flex-1" onClick={() => setPlan(v)}>{l}</button>)}
             </div>
             {plan === 'prepaid' ? <label className="flex items-center gap-2 mt-2 text-sm"><input type="checkbox" className="accent-[#C2410C] w-4 h-4" checked={paid} onChange={(e) => setPaid(e.target.checked)} />Payment already received (card over phone)</label> : null}
           </div>
-          <label><span className="lbl">Notes for the driver</span><textarea className="inp !h-auto py-2.5 min-h-[72px]" value={notes} maxLength={1000} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Cylinders round the back" /></label>
+          <label><span className="lbl">Delivery notes</span><textarea className="inp !h-auto py-2.5 min-h-[72px]" value={notes} maxLength={1000} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Cylinders round the back" /></label>
 
           <div className="border-t border-[#F1F1F2] pt-3 text-sm flex flex-col gap-1">
             <div className="flex"><span className="flex-1 text-[#737373]">{count} item{count === 1 ? '' : 's'} · VAT included</span><span className="num">{gbp(vat)} VAT</span></div>

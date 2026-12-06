@@ -14,7 +14,7 @@ export function PaymentPill({ plan, status, short }: { plan: string; status: str
   const paid = status === 'paid'
   const label = short
     ? (paid ? 'Paid' : plan === 'on_account' ? 'Account' : plan === 'prepaid' ? 'Unpaid' : 'Collect')
-    : paid ? (plan === 'prepaid' ? 'Paid online' : 'Paid') : plan === 'on_account' ? 'On account' : plan === 'prepaid' ? 'Awaiting payment' : 'Driver collects'
+    : paid ? (plan === 'prepaid' ? 'Paid online' : 'Paid') : plan === 'on_account' ? 'On account' : plan === 'prepaid' ? 'Awaiting payment' : 'Pay on delivery'
   const [bg, fg] = paid ? ['#ECFDF3', '#067647'] : plan === 'on_account' ? ['#EFF4FF', '#1849A9'] : ['#FEF3F2', '#B42318']
   return <span className="pill" style={{ background: bg, color: fg }} title={PAYMENT_LABEL[plan]}>{label}</span>
 }

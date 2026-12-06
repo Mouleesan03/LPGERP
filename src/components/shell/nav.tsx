@@ -15,7 +15,7 @@ const MAIN: Item[] = [
   { href: '/products', label: 'Products', icon: 'products' },
 ]
 const LATER: { group: string; items: Item[] }[] = [
-  { group: 'Deliveries', items: [{ href: '/planning', label: 'Planning', icon: 'planning', soon: true }, { href: '/drivers', label: 'Drivers', icon: 'drivers', soon: true }] },
+  { group: 'Deliveries', items: [{ href: '/deliveries', label: 'Delivery run', icon: 'planning' }, { href: '/drivers', label: 'Drivers', icon: 'drivers', soon: true }] },
 ]
 const isManager = (role: string) => role === 'owner' || role === 'admin'
 
@@ -97,7 +97,7 @@ export function TabBar({ newOrders = 0 }: { newOrders?: number }) {
       style={{ bottom: 'calc(14px + env(safe-area-inset-bottom))' }}>
       {t('/', 'Today', 'today')}{t('/orders', 'Orders', 'orders', newOrders)}
       <Link href="/orders/new" className="fab" aria-label="New order"><Icon name="plus" size={26} strokeWidth={2.2} /></Link>
-      {t('/customers', 'Customers', 'customers')}{t('/products', 'Products', 'products')}
+      {t('/deliveries', 'Run', 'planning')}{t('/customers', 'Customers', 'customers')}
     </nav>
   )
 }

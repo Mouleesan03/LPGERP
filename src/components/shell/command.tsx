@@ -7,7 +7,8 @@ import { Icon, type IconName } from '@/components/ui/icon'
 const ACTIONS: { href: string; label: string; icon: IconName; key: string }[] = [
   { href: '/orders/new', label: 'New order', icon: 'plus', key: 'N' },
   { href: '/customers/new', label: 'Add customer', icon: 'customers', key: 'C' },
-  { href: '/orders?status=received', label: 'Orders waiting for a driver', icon: 'orders', key: 'O' },
+  { href: '/deliveries', label: "Today's delivery run", icon: 'planning', key: 'D' },
+  { href: '/orders?status=received', label: 'Orders not started yet', icon: 'orders', key: 'O' },
   { href: '/reports', label: 'Reports: profit and loss', icon: 'report', key: 'R' },
   { href: '/settings/woocommerce', label: 'Website sync', icon: 'sync', key: 'W' },
   { href: '/settings/business', label: 'Business details', icon: 'file', key: 'B' },

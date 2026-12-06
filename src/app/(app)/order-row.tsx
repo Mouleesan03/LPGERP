@@ -17,17 +17,19 @@ export const ORDER_LIST_SELECT =
 const itemsText = (o: OrderListItem) => o.order_items.map((i) => `${i.quantity}× ${i.description}`).join(', ')
 
 /** Table on iPad/desktop, stacked cards on phone. */
-export function OrderList({ orders, tz }: { orders: OrderListItem[]; tz: string }) {
+export function OrderList({ orders, tz, selectable = false }: { orders: OrderListItem[]; tz: string; selectable?: boolean }) {
+  const tick = (o: OrderListItem) => selectable ? <input type="checkbox" form="bulk" name="ids" value={o.id} aria-label={`Tick ${o.order_no}`} className="relative z-10 w-5 h-5 accent-[#C2410C] cursor-pointer flex-none" /> : null
   return (
     <>
       <div className="card overflow-hidden hidden md:block">
         <table className="w-full">
-          <thead><tr><th className="th">Order</th><th className="th">Customer</th><th className="th hidden lg:table-cell">Items</th><th className="th">Delivery</th><th className="th">Status</th><th className="th text-right">Total</th></tr></thead>
+          <thead><tr>{selectable ? <th className="th w-10"><span className="sr-only">Tick</span></th> : null}<th className="th">Order</th><th className="th">Customer</th><th className="th hidden lg:table-cell">Items</th><th className="th">Delivery</th><th className="th">Status</th><th className="th text-right">Total</th></tr></thead>
           <tbody>
             {orders.map((o) => {
               const name = customerName(o.customers)
               return (
                 <tr key={o.id} className="hover:bg-[#FAFAFA] relative">
+                  {selectable ? <td className="td !pr-0">{tick(o)}</td> : null}
                   <td className="td"><Link href={`/orders/${o.id}`} className="font-semibold num after:absolute after:inset-0">{o.order_no}</Link><div className="mt-1 flex gap-1"><SourceBadge source={o.source} />{o.has_unmapped_items ? <span className="src" style={{ background: '#FFFAEB', color: '#B54708' }}>CHECK</span> : null}</div></td>
                   <td className="td"><div className="flex items-center gap-2.5"><Avatar name={name} /><div className="min-w-0"><div className="font-medium truncate">{name}</div><div className="cap">{o.delivery_address?.postcode ?? ''} {o.delivery_address?.town ?? ''}</div></div></div></td>
                   <td className="td hidden lg:table-cell max-w-[260px]"><span className="block truncate text-[#525252]">{itemsText(o)}</span></td>
@@ -44,11 +46,11 @@ export function OrderList({ orders, tz }: { orders: OrderListItem[]; tz: string 
         {orders.map((o) => {
           const name = customerName(o.customers)
           return (
-            <Link key={o.id} href={`/orders/${o.id}`} className="card p-3.5 block active:scale-[.99] transition-transform">
-              <div className="flex items-center gap-2"><SourceIcon source={o.source} /><span className="font-semibold truncate">{name}</span><span className="ml-auto num font-semibold">{formatPence(o.total_pence)}</span></div>
+            <div key={o.id} className="card p-3.5 relative active:scale-[.99] transition-transform">
+              <div className="flex items-center gap-2">{tick(o)}<SourceIcon source={o.source} /><Link href={`/orders/${o.id}`} className="font-semibold truncate after:absolute after:inset-0">{name}</Link><span className="ml-auto num font-semibold">{formatPence(o.total_pence)}</span></div>
               <div className="cap mt-1 truncate"><span className="num font-medium text-[#525252]">{o.order_no}</span> · {o.delivery_address?.postcode} · {itemsText(o)}</div>
               <div className="mt-2.5 flex items-center gap-1.5"><StatusPill status={o.status} /><PaymentPill plan={o.payment_plan} status={o.payment_status} short />{o.has_unmapped_items ? <span className="src" style={{ background: '#FFFAEB', color: '#B54708' }}>CHECK</span> : null}<span className="cap ml-auto font-medium whitespace-nowrap">{formatDay(o.delivery_date, tz)}{slotShort(o.delivery_slot) ? ` · ${slotShort(o.delivery_slot)}` : ''}</span></div>
-            </Link>
+            </div>
           )
         })}
       </div>

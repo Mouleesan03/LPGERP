@@ -8,3 +8,37 @@ export function normalizePhone(raw: string | null | undefined): string {
   if (d.startsWith('0')) return '+44' + d.slice(1)
   return d ? '+44' + d : ''
 }
+
+/** Digits for a wa.me link: UK numbers become 44…, others are left as typed. */
+export function waNumber(phone: string) {
+  const d = phone.replace(/\D/g, '')
+  if (d.startsWith('44')) return d
+  if (d.startsWith('0')) return `44${d.slice(1)}`
+  return d
+}
+
+/** WhatsApp chat with an optional ready-made message. */
+export const waLink = (phone: string, text = '') => `https://wa.me/${waNumber(phone)}${text ? `?text=${encodeURIComponent(text)}` : ''}`
+
+type Addr = { line1?: string; line2?: string; town?: string; postcode?: string }
+const addrText = (a: Addr) => [a.line1, a.line2, a.town, a.postcode].filter(Boolean).join(', ')
+
+/** Google Maps directions to one address (opens the Maps app on phones). */
+export const mapsLink = (a: Addr) => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(addrText(a))}&travelmode=driving`
+
+/**
+ * One Google Maps route through several stops, from the depot and back. Google allows about 9 stops
+ * in between, so longer runs are split into legs (each leg starts where the last ended).
+ */
+export function routeLinks(depot: string, stops: Addr[], per = 9): string[] {
+  const out: string[] = []
+  for (let i = 0; i < stops.length; i += per) {
+    const leg = stops.slice(i, i + per)
+    const origin = i === 0 ? depot : addrText(stops[i - 1])
+    const last = i + per >= stops.length
+    const destination = last ? depot : addrText(leg[leg.length - 1])
+    const way = (last ? leg : leg.slice(0, -1)).map(addrText)
+    out.push(`https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(destination)}${way.length ? `&waypoints=${encodeURIComponent(way.join('|'))}` : ''}&travelmode=driving`)
+  }
+  return out
+}
