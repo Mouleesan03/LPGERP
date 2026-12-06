@@ -132,16 +132,16 @@ const ago = (ts: string) => {
 }
 
 /** Bell icon (phone/tablet top bar) or a "Notifications" row in the desktop sidebar. */
-export function Bell({ variant = 'icon' }: { variant?: 'icon' | 'nav' }) {
+export function Bell({ variant = 'icon' }: { variant?: 'icon' | 'center' }) {
   const ctx = use(AlertsContext)
   const [open, setOpen] = useState(false)
   if (!ctx) return null
   return (
     <div className="relative">
-      {variant === 'nav' ? (
-        <button type="button" className="nl w-full" aria-label={`Notifications, ${ctx.unread} unread`} aria-expanded={open} aria-current={open ? 'page' : undefined} onClick={() => setOpen((v) => !v)}>
-          <Icon name="bell" /><span>Notifications</span>
-          {ctx.unread ? <span className="ml-auto min-w-5 h-5 px-1.5 rounded-full bg-[#C2410C] text-white text-[11px] font-bold flex items-center justify-center">{ctx.unread > 9 ? '9+' : ctx.unread}</span> : null}
+      {variant === 'center' ? (
+        <button type="button" className="relative w-10 h-10 rounded-full flex items-center justify-center text-[#404040] hover:bg-[#F4F4F5]" aria-label={`Notifications, ${ctx.unread} unread`} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+          <Icon name="bell" size={21} />
+          {ctx.unread ? <span className="absolute top-0.5 right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#C2410C] text-white text-[10px] font-bold flex items-center justify-center border-2 border-white">{ctx.unread > 9 ? '9+' : ctx.unread}</span> : null}
         </button>
       ) : (
         <button type="button" className="btn2 ib" aria-label={`Notifications, ${ctx.unread} unread`} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
@@ -151,14 +151,17 @@ export function Bell({ variant = 'icon' }: { variant?: 'icon' | 'nav' }) {
       )}
       {open ? (
         <>
-          <button type="button" aria-label="Close notifications" className="fixed inset-0 z-40 cursor-default" onClick={() => setOpen(false)} />
-          <div role="dialog" aria-label="Notifications" className={variant === 'nav'
-            ? 'glass-rim rim-sm pop-in fixed left-[280px] top-3 z-50 w-[380px] origin-top-left'
+          <button type="button" aria-label="Close notifications" className={`fixed inset-0 z-40 cursor-default ${variant === 'center' ? 'bg-black/25 backdrop-blur-[2px]' : ''}`} onClick={() => setOpen(false)} />
+          <div role="dialog" aria-label="Notifications" className={variant === 'center'
+            ? 'glass-rim rim-sm pop-in fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[min(440px,calc(100vw-32px))]'
             : 'glass-rim rim-sm pop-in fixed left-3 right-3 top-[calc(64px+env(safe-area-inset-top))] sm:absolute sm:left-auto sm:right-0 sm:top-full z-50 sm:mt-2 sm:w-[380px] origin-top-right'}>
            <div className="sheet">
             <div className="flex items-center justify-between px-4 py-3 border-b border-[#F1F1F2]">
               <span className="h2">Notifications</span>
-              <button type="button" className="text-sm font-semibold text-[#C2410C]" onClick={ctx.markAll}>Mark all read</button>
+              <span className="flex items-center gap-1">
+                <button type="button" className="text-sm font-semibold text-[#C2410C] px-2 h-9" onClick={ctx.markAll}>Mark all read</button>
+                {variant === 'center' ? <button type="button" aria-label="Close" onClick={() => setOpen(false)} className="w-9 h-9 rounded-full hover:bg-[#F4F4F5] flex items-center justify-center text-[#737373]"><Icon name="x" size={18} /></button> : null}
+              </span>
             </div>
             {!ctx.enabled ? (
               <button type="button" onClick={ctx.enable} className="w-full text-left flex gap-3 items-center px-4 py-3 bg-[#FFF8F3] border-b border-[#FED7AA]">

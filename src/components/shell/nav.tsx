@@ -35,12 +35,11 @@ export function Sidebar({ orgName, userName, role, newOrders, signOut, demo, bel
       <div className="flex items-center gap-2.5 px-2 h-[52px]">
         <Logo />
         <span className="leading-[18px] flex-1"><span className="block text-sm font-semibold">{orgName}</span><span className="block cap font-medium">Operations</span></span>
-        {demo ? <DemoChip /> : null}
+        {bell}
       </div>
       <button type="button" onClick={() => window.dispatchEvent(new Event('open-command'))} className="btn2 !h-10 !justify-start w-full !font-medium !text-[#737373] my-2">
         <Icon name="search" size={16} /><span>Search</span><span className="kbd ml-auto">⌘K</span>
       </button>
-      {bell}
       {link(MAIN[0])}{link(MAIN[1], newOrders)}{link(MAIN[2])}{link(MAIN[3])}
       {LATER.map((g) => (
         <div key={g.group}><div className="cap font-semibold uppercase tracking-wider px-2.5 pt-[18px] pb-1.5">{g.group}</div>{g.items.map((i) => link(i))}</div>
