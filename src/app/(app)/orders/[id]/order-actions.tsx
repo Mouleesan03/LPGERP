@@ -80,8 +80,8 @@ function SignaturePad({ onChange }: { onChange: (dataUrl: string) => void }) {
 
 // ───────────────────────── Confirm delivery ─────────────────────────
 
-export function DeliverButton({ id, orderNo, customer, signer, address, items, total, collect, secondary = false, label = 'Mark delivered' }: {
-  id: string; orderNo: string; customer: string; signer: string; address: string; items: string[]; total: number; collect: boolean; secondary?: boolean; label?: string
+export function DeliverButton({ id, orderNo, customer, signer, address, items, total, collect, secondary = false, label = 'Mark delivered', icon = 'pen', className = '' }: {
+  id: string; orderNo: string; customer: string; signer: string; address: string; items: string[]; total: number; collect: boolean; secondary?: boolean; label?: string; icon?: 'pen' | 'check'; className?: string
 }) {
   const [open, setOpen] = useState(false)
   const [sig, setSig] = useState('')
@@ -97,7 +97,7 @@ export function DeliverButton({ id, orderNo, customer, signer, address, items, t
 
   return (
     <>
-      <button type="button" className={secondary ? 'btn2 w-full' : 'btn w-full'} onClick={() => setOpen(true)}><Icon name="pen" size={18} />{label}</button>
+      <button type="button" className={`${secondary ? 'btn2' : 'btn'} w-full ${className}`} onClick={() => setOpen(true)}><Icon name={icon} size={18} />{label}</button>
       <Modal open={open} onClose={() => !pending && setOpen(false)} size="md" title="Confirm delivery" subtitle={`${orderNo} · ${customer}`}
         footer={<>
           {state?.error ? <span role="alert" className="text-sm text-[#B42318] w-full md:flex-1">{state.error}</span> : missing ? <span className="cap w-full md:flex-1">{missing}</span> : <span className="hidden md:block md:flex-1" />}

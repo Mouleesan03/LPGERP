@@ -10,14 +10,14 @@ export type OrderListItem = {
   delivery_date: string | null; delivery_slot?: string; total_pence: number; created_at: string; has_unmapped_items: boolean
   delivery_address: { postcode?: string; town?: string } | null
   customers: { first_name: string; last_name: string; company_name: string; phone: string } | null
-  order_items: { description: string; quantity: number; product_id?: string | null }[]
+  order_items: { description: string; quantity: number; product_id?: string | null; cylinder_option?: string | null }[]
   address_id?: string | null
   customer_addresses?: { lat: number | null; lng: number | null } | null
   miles?: number | null
 }
 
 export const ORDER_LIST_SELECT =
-  'id, order_no, status, source, payment_plan, payment_status, delivery_date, delivery_slot, total_pence, created_at, has_unmapped_items, address_id, delivery_address, customers ( first_name, last_name, company_name, phone ), order_items ( description, quantity, product_id ), customer_addresses ( lat, lng )'
+  'id, order_no, status, source, payment_plan, payment_status, delivery_date, delivery_slot, total_pence, created_at, has_unmapped_items, address_id, delivery_address, customers ( first_name, last_name, company_name, phone ), order_items ( description, quantity, product_id, cylinder_option ), customer_addresses ( lat, lng )'
 
 const itemsText = (o: OrderListItem) => o.order_items.filter((i) => !isDeliveryLine(i)).map((i) => `${i.quantity}× ${i.description}`).join(', ')
 

@@ -6,11 +6,12 @@ import { env } from '@/lib/env'
 import { statusMeta } from '@/lib/status'
 import { formatPence } from '@/lib/money'
 import { mapsLink } from '@/lib/phone'
-import { depotFrom, isDeliveryLine } from '@/lib/delivery'
-import { milesFor } from '@/lib/geo'
+import { depotFrom, fmtMiles, isDeliveryLine } from '@/lib/delivery'
+import { milesFor, nearestRoute } from '@/lib/geo'
+import { DeliverButton } from './orders/[id]/order-actions'
 import { Icon, type IconName } from '@/components/ui/icon'
-import { customerName, PaymentPill, SourceIcon, StatusPill } from '@/components/ui/status'
-import { Miles, ORDER_LIST_SELECT, type OrderListItem } from './order-row'
+import { customerName } from '@/components/ui/status'
+import { ORDER_LIST_SELECT, type OrderListItem } from './order-row'
 
 export const metadata = { title: 'Today' }
 
@@ -20,7 +21,7 @@ const compact = (p: number) => new Intl.NumberFormat('en-GB', { style: 'currency
 const slotShort = (s?: string) => (!s || /^any ?time$/i.test(s) ? '' : s.replace(/\s*\(.*\)$/, ''))
 const slotRank = (s?: string) => (/morning|am\b|before/i.test(s ?? '') ? 0 : /afternoon|pm\b/i.test(s ?? '') ? 1 : /evening/i.test(s ?? '') ? 2 : 3)
 
-type Row = OrderListItem & { delivery_address: { postcode?: string; town?: string; line1?: string } | null }
+type Row = OrderListItem & { delivery_address: { postcode?: string; town?: string; line1?: string } | null; order_items: { description: string; quantity: number; product_id?: string | null; cylinder_option?: string | null }[] }
 
 export default async function TodayPage() {
   const member = await requireStaff()
@@ -64,9 +65,15 @@ export default async function TodayPage() {
     { label: 'Web items to check', count: unmapped.count ?? 0, href: '/orders?check=1', icon: 'globe', tone: 'amber' },
   ] satisfies Attention[]).filter((a) => a.count > 0)
 
-  // Working order: still to go first (by time slot, then nearest), finished ones last.
-  const rank = (o: Row) => (OPEN.includes(o.status) ? 0 : o.status === 'failed' ? 1 : 2)
-  const sorted = [...rows].sort((a, b) => rank(a) - rank(b) || slotRank(a.delivery_slot) - slotRank(b.delivery_slot) || (a.miles ?? 1e9) - (b.miles ?? 1e9))
+  // Same order as the Delivery run: each time slot in turn, always the nearest next stop from the shop.
+  const shop = depotFrom(member.org.settings)
+  const open = rows.filter((o) => OPEN.includes(o.status))
+  const togoList: Row[] = []
+  for (const r of [0, 1, 2, 3]) {
+    const from = togoList.length ? dist.get(togoList[togoList.length - 1])?.point ?? shop : shop
+    togoList.push(...nearestRoute(open.filter((o) => slotRank(o.delivery_slot) === r), (o) => dist.get(o)?.point ?? null, from))
+  }
+  const doneList = rows.filter((o) => !OPEN.includes(o.status)).sort((a, b) => (a.status === 'failed' ? -1 : 0) - (b.status === 'failed' ? -1 : 0))
 
   return (
     <>
@@ -113,20 +120,39 @@ export default async function TodayPage() {
         </div>
       ) : null}
 
-      {/* Today's deliveries as cards */}
-      <div className="flex items-center mb-3"><h2 className="h2 flex-1">Today’s deliveries</h2><Link href="/orders?when=today" className="text-sm font-semibold text-[#C2410C] min-h-[44px] flex items-center gap-1">All<Icon name="chev" size={16} /></Link></div>
-      {sorted.length ? (
-        <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {sorted.map((o) => <DeliveryCard key={o.id} o={o} />)}
-        </ul>
+      {/* Today's deliveries: what is left, as cards in route order; finished ones as slim rows */}
+      <div className="flex items-center mb-3"><h2 className="h2 flex-1">To deliver{togoList.length ? <span className="num text-[#A3A3A3] font-medium"> · {togoList.length}</span> : null}</h2><Link href="/deliveries" className="text-sm font-semibold text-[#C2410C] min-h-[44px] flex items-center gap-1"><Icon name="route" size={16} />Open run</Link></div>
+      {togoList.length ? (
+        <ol className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {togoList.map((o, n) => <DeliveryCard key={o.id} o={o} n={n + 1} />)}
+        </ol>
       ) : (
         <div className="card p-8 text-center">
-          <span className="w-12 h-12 rounded-2xl bg-[#FFF4ED] text-[#C2410C] flex items-center justify-center mx-auto"><Icon name="truck" size={24} /></span>
-          <p className="font-semibold mt-3">Nothing to deliver today</p>
+          <span className="w-12 h-12 rounded-2xl bg-[#ECFDF3] text-[#067647] flex items-center justify-center mx-auto"><Icon name={rows.length ? 'check' : 'truck'} size={24} /></span>
+          <p className="font-semibold mt-3">{rows.length ? 'All done for today' : 'Nothing to deliver today'}</p>
           <p className="cap mt-1">New phone and website orders will show here.</p>
           <Link href="/orders/new" className="btn mt-4 inline-flex"><Icon name="plus" size={18} />New order</Link>
         </div>
       )}
+
+      {doneList.length ? (
+        <section className="mt-6">
+          <h2 className="h2 mb-3">Done<span className="num text-[#A3A3A3] font-medium"> · {doneList.length}</span></h2>
+          <ul className="card divide-y divide-[#F2F2F2] overflow-hidden">
+            {doneList.map((o) => {
+              const ok = o.status === 'delivered'
+              return (
+                <li key={o.id}><Link href={`/orders/${o.id}`} className="flex items-center gap-3 px-4 py-3 hover:bg-[#FAFAFA]">
+                  <span className={`w-7 h-7 rounded-full flex items-center justify-center flex-none ${ok ? 'bg-[#ECFDF3] text-[#067647]' : 'bg-[#FEF3F2] text-[#B42318]'}`}><Icon name={ok ? 'check' : 'alert'} size={15} strokeWidth={2.4} /></span>
+                  <span className="flex-1 min-w-0 truncate"><span className="font-medium">{customerName(o.customers)}</span><span className="cap"> · {o.delivery_address?.postcode}</span>{ok ? null : <span className="text-[13px] font-semibold text-[#B42318]"> · Failed, rebook</span>}</span>
+                  {o.payment_status !== 'paid' && ok && o.payment_plan === 'driver_collects' ? <span className="text-[12px] font-semibold text-[#B42318] whitespace-nowrap">Not paid</span> : null}
+                  <span className="num font-semibold whitespace-nowrap">{formatPence(o.total_pence)}</span>
+                </Link></li>
+              )
+            })}
+          </ul>
+        </section>
+      ) : null}
 
       <Link href="/settings/woocommerce" className="mt-5 inline-flex items-center gap-2.5 px-3 py-2 rounded-full bg-white border border-[#EBEBEB] text-[13px] text-[#525252]">
         <span className="relative flex w-2 h-2"><span className="absolute inset-0 rounded-full animate-ping opacity-60" style={{ background: env.wooConfigured() ? '#12B76A' : '#F79009' }} /><span className="relative w-2 h-2 rounded-full" style={{ background: env.wooConfigured() ? '#12B76A' : '#F79009' }} /></span>
@@ -168,41 +194,36 @@ function Stat({ href, icon, tint, label, value, foot }: { href: string; icon: Ic
   )
 }
 
-function DeliveryCard({ o }: { o: Row }) {
+function DeliveryCard({ o, n }: { o: Row; n: number }) {
   const name = customerName(o.customers)
-  const m = statusMeta(o.status)
-  const finished = !OPEN.includes(o.status)
   const items = o.order_items.filter((i) => !isDeliveryLine(i))
   const phone = o.customers?.phone
   const a = o.delivery_address ?? {}
+  const collect = o.payment_status !== 'paid' && o.payment_plan === 'driver_collects'
+  const onWay = o.status === 'out_for_delivery'
+  const itemText = items.map((i) => `${i.quantity} × ${i.description}${i.cylinder_option === 'new' ? ' (new cylinder)' : i.cylinder_option === 'exchange' ? ' (collect empty)' : ''}`)
   return (
-    <li className={`card relative overflow-hidden flex flex-col ${finished ? 'opacity-70' : ''}`}>
-      <span aria-hidden className="absolute left-0 top-0 bottom-0 w-1" style={{ background: m.dot }} />
-      <Link href={`/orders/${o.id}`} className="p-4 pl-5 flex-1 block hover:bg-[#FAFAFA]">
-        <div className="flex items-start gap-2">
-          <SourceIcon source={o.source} />
-          <div className="flex-1 min-w-0">
-            <div className="font-semibold truncate">{name}</div>
-            <div className="cap flex items-center gap-1.5 mt-0.5 min-w-0"><span className="truncate">{[a.postcode, a.town].filter(Boolean).join(' ')}</span><Miles m={o.miles} /></div>
-          </div>
-          <span className="num font-semibold whitespace-nowrap">{formatPence(o.total_pence)}</span>
-        </div>
-        <ul className="mt-3 flex flex-col gap-1 text-[13px] text-[#404040]">
-          {items.slice(0, 3).map((i, n) => <li key={n} className="flex items-center gap-2 min-w-0"><span className="num font-semibold text-[#737373] w-6 flex-none">{i.quantity}×</span><span className="truncate">{i.description}</span></li>)}
-          {items.length > 3 ? <li className="cap pl-8">+{items.length - 3} more</li> : null}
-        </ul>
-        <div className="mt-3 flex flex-wrap items-center gap-1.5">
-          <StatusPill status={o.status} />
-          <PaymentPill plan={o.payment_plan} status={o.payment_status} short />
-          {slotShort(o.delivery_slot) ? <span className="pill !bg-[#EFF4FF] !text-[#1849A9]"><Icon name="clock" size={13} strokeWidth={2.2} className="-ml-0.5" />{slotShort(o.delivery_slot)}</span> : null}
-        </div>
+    <li className="card p-4 flex flex-col">
+      <Link href={`/orders/${o.id}`} className="flex items-start gap-3 flex-1">
+        <span className={`w-9 h-9 rounded-full num font-semibold flex items-center justify-center flex-none ${onWay ? 'bg-[#C2410C] text-white' : 'bg-[#FFF1E6] text-[#C2410C]'}`} title={onWay ? 'On the way' : 'Not started'}>{n}</span>
+        <span className="flex-1 min-w-0">
+          <span className="flex items-baseline gap-2"><span className="font-semibold truncate flex-1">{name}</span>{slotShort(o.delivery_slot) ? <span className="cap font-medium whitespace-nowrap">{slotShort(o.delivery_slot)}</span> : null}</span>
+          <span className="block text-[13px] text-[#525252] mt-0.5">{[a.line1, a.postcode].filter(Boolean).join(', ')} {o.miles != null ? <span className="text-[#A3A3A3] whitespace-nowrap">· {fmtMiles(o.miles)}</span> : null}</span>
+          <span className="block text-[13px] text-[#404040] mt-2">{items.map((i) => `${i.quantity}× ${i.description}`).join(', ')}</span>
+          <span className="flex items-center gap-2 mt-2.5">
+            {collect ? <span className="text-[15px] font-semibold text-[#B42318] flex items-center gap-1.5"><Icon name="coins" size={17} />Collect {formatPence(o.total_pence)}</span>
+              : <span className="text-[13px] font-medium text-[#067647] flex items-center gap-1.5"><Icon name="check" size={15} strokeWidth={2.4} />{o.payment_status === 'paid' ? 'Paid' : o.payment_plan === 'on_account' ? 'On account' : 'Awaiting payment'} · <span className="num text-[#404040]">{formatPence(o.total_pence)}</span></span>}
+          </span>
+        </span>
       </Link>
-      {!finished ? (
-        <div className="grid grid-cols-2 border-t border-[#F1F1F2] text-[13px] font-semibold text-[#404040]">
-          <a href={phone ? `tel:${phone}` : undefined} aria-disabled={!phone} className={`flex items-center justify-center gap-1.5 h-11 hover:bg-[#FAFAFA] ${phone ? '' : 'opacity-40 pointer-events-none'}`}><Icon name="phone" size={16} />Call</a>
-          <a href={mapsLink(a)} target="_blank" rel="noopener noreferrer" className="flex items-center justify-center gap-1.5 h-11 border-l border-[#F1F1F2] hover:bg-[#FAFAFA]"><Icon name="pin" size={16} />Navigate</a>
+      <div className="flex gap-2 mt-3.5">
+        <div className="flex-1 min-w-0">
+          <DeliverButton id={o.id} orderNo={o.order_no} customer={name} signer={o.customers?.company_name ? '' : name} total={o.total_pence} items={itemText}
+            address={[a.line1, a.town, a.postcode].filter(Boolean).join(', ')} collect={collect} label="Delivered" icon="check" className="!h-11" />
         </div>
-      ) : null}
+        <a href={phone ? `tel:${phone}` : undefined} aria-label={`Call ${name}`} aria-disabled={!phone} className={`btn2 ib !w-11 !h-11 ${phone ? '' : 'opacity-40 pointer-events-none'}`}><Icon name="phone" size={18} /></a>
+        <a href={mapsLink(a)} target="_blank" rel="noopener noreferrer" aria-label={`Navigate to ${a.postcode ?? name}`} className="btn2 ib !w-11 !h-11"><Icon name="pin" size={18} /></a>
+      </div>
     </li>
   )
 }
