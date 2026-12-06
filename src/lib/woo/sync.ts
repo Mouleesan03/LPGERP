@@ -1,4 +1,5 @@
 import 'server-only'
+import { DELIVERY_LINE } from '@/lib/delivery'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { normalizePhone } from '@/lib/phone'
@@ -266,8 +267,13 @@ export async function processWooOrder(db: Db, orgId: string, wo: WooOrder, opts:
     }
   })
 
-  const shippingGross = toPence(wo.shipping_total)
+  const shippingGross = toPence(wo.shipping_total) + toPence((wo as { shipping_tax?: string }).shipping_tax ?? '0')
   const { total, vat } = splitVat(wo, items)
+  // The website's delivery charge becomes its own line, so the items add up to the order total.
+  if (shippingGross > 0) items.push({
+    org_id: orgId, product_id: null, description: DELIVERY_LINE, quantity: 1, cylinder_option: null,
+    unit_price_pence: shippingGross, cylinder_charge_pence: 0, vat_rate: items[0]?.vat_rate ?? 5, line_total_pence: shippingGross, woo_line_id: null as unknown as number,
+  })
   const s = org.settings
   const placed = gmt(wo.date_created_gmt)!
   const status = target === 'open' ? 'received' : target
@@ -275,7 +281,7 @@ export async function processWooOrder(db: Db, orgId: string, wo: WooOrder, opts:
   const deliveryDate = finished ? finished.toISOString().slice(0, 10)
     : target !== 'open' ? placed.toISOString().slice(0, 10)
     : requestedDateFromMeta(wo) ?? suggestedDeliveryDate({ now: placed, timezone: s.timezone, cutoff: s.cutoff, workingDays: s.working_days })
-  const notes = [wo.customer_note?.trim(), shippingGross ? `Website delivery charge £${(shippingGross / 100).toFixed(2)}` : ''].filter(Boolean).join('\n')
+  const notes = wo.customer_note?.trim() ?? ''
   // A delivered website order from before the ERP was settled at the time.
   const paid = target === 'delivered' || (target === 'open' && paidOnline)
   const quiet = opts.history || target !== 'open' // no "new order" alert for history or already-finished orders
