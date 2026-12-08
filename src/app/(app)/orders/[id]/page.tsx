@@ -148,7 +148,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                 {o.signature_data
                   // eslint-disable-next-line @next/next/no-img-element -- inline signature PNG
                   ? <img src={o.signature_data} alt={`Signature of ${o.signed_name}`} className="w-full max-w-[420px] h-[110px] object-contain object-left rounded-xl border border-[#F1F1F2] bg-[#FAFAFA]" />
-                  : <p className="text-sm text-[#525252] px-3 py-3 rounded-xl bg-[#FAFAFA] border border-[#F1F1F2]">No signature: customer was not available.</p>}
+                  : <p className="text-sm text-[#525252] px-3 py-3 rounded-xl bg-[#FAFAFA] border border-[#F1F1F2]">{(events ?? []).find((e) => e.to_status === 'delivered')?.note?.startsWith('Customer not in') ? 'No signature: customer was not in.' : 'No signature taken.'}</p>}
                 <dl className="text-sm grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
                   {o.signed_name ? <><dt className="text-[#737373]">Received by</dt><dd className="font-medium">{o.signed_name}</dd></> : null}
                   {o.delivered_at ? <><dt className="text-[#737373]">Delivered</dt><dd className="font-medium">{formatDateTime(o.delivered_at, tz)}</dd></> : null}

@@ -2,6 +2,7 @@
 import { useActionState, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Icon } from '@/components/ui/icon'
+import { Modal } from '@/components/ui/modal'
 import { bulkOrders, type BulkState } from './bulk-actions'
 
 const plural = (n: number) => `${n} order${n === 1 ? '' : 's'}`
@@ -17,6 +18,7 @@ export function BulkBar({ today, admin = false }: { today: string; admin?: boole
   const router = useRouter()
   const [count, setCount] = useState(0)
   const [action, setAction] = useState('delivered')
+  const [ask, setAsk] = useState<string | null>(null)
   const [state, run, pending] = useActionState<BulkState, FormData>(async (prev, fd) => {
     const r = await bulkOrders(prev, fd)
     if (r?.ok) { boxes().forEach((b) => (b.checked = false)); setCount(0); router.refresh() }
@@ -51,11 +53,18 @@ export function BulkBar({ today, admin = false }: { today: string; admin?: boole
           </select>
           {action === 'date' ? <input form="bulk" type="date" name="date" defaultValue={today} className="inp !h-10 !w-auto" aria-label="New delivery date" required /> : null}
           <button form="bulk" className={`btn !h-10 ${danger ? '!bg-none !bg-[#B42318]' : ''}`} disabled={pending}
-            onClick={(e) => { const q = CONFIRM[action]?.(count); if (q && !window.confirm(q)) e.preventDefault() }}>{pending ? 'Saving…' : danger && action !== 'cancelled' ? <><Icon name="trash" size={16} />Delete</> : 'Apply'}</button>
+            onClick={(e) => { const q = CONFIRM[action]?.(count); if (q) { e.preventDefault(); setAsk(q) } }}>{pending ? 'Saving…' : danger && action !== 'cancelled' ? <><Icon name="trash" size={16} />Delete</> : 'Apply'}</button>
           <button type="button" className="btn2 ib !w-10 !h-10" onClick={clear} aria-label="Clear ticks"><Icon name="x" size={16} /></button>
           {state?.message && !state.ok ? <p role="alert" className="w-full text-[13px] text-[#B42318]">{state.message}</p> : null}
         </div>
       ) : null}
+      <Modal open={!!ask} onClose={() => setAsk(null)} title={action === 'cancelled' ? 'Cancel orders?' : 'Delete orders?'} size="sm"
+        footer={<>
+          <button type="button" className="btn2 flex-1" onClick={() => setAsk(null)}>Keep them</button>
+          <button type="button" data-autofocus className="btn flex-1 !bg-none !bg-[#B42318]" onClick={() => { setAsk(null); (document.getElementById('bulk') as HTMLFormElement | null)?.requestSubmit() }}>{action === 'cancelled' ? 'Cancel orders' : 'Delete'}</button>
+        </>}>
+        <p className="text-[15px] text-[#404040] leading-relaxed">{ask}</p>
+      </Modal>
     </>
   )
 }
