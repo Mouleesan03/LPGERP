@@ -4,10 +4,16 @@ import { useRouter } from 'next/navigation'
 import { Icon } from '@/components/ui/icon'
 import { bulkOrders, type BulkState } from './bulk-actions'
 
+const plural = (n: number) => `${n} order${n === 1 ? '' : 's'}`
+const CONFIRM: Record<string, (n: number) => string> = {
+  cancelled: (n) => `Cancel ${plural(n)}? Customers will not get a delivery.`,
+  delete: (n) => `Delete ${plural(n)} from this system? Items and history go too. This cannot be undone. Website orders stay on the website.`,
+  delete_web: (n) => `Delete ${plural(n)} here AND move the website orders to the WooCommerce bin? Use this for test orders. This cannot be undone here.`,
+}
 const boxes = () => [...document.querySelectorAll<HTMLInputElement>('input[form="bulk"][name="ids"]')]
 
 /** Appears when orders are ticked in the list: change many orders in one go. */
-export function BulkBar({ today }: { today: string }) {
+export function BulkBar({ today, admin = false }: { today: string; admin?: boolean }) {
   const router = useRouter()
   const [count, setCount] = useState(0)
   const [action, setAction] = useState('delivered')
@@ -23,6 +29,7 @@ export function BulkBar({ today }: { today: string }) {
     return () => document.removeEventListener('change', on)
   }, [])
 
+  const danger = ['cancelled', 'delete', 'delete_web'].includes(action)
   const all = () => { const b = boxes(); const every = b.every((x) => x.checked); b.forEach((x) => (x.checked = !every)); setCount(every ? 0 : b.length) }
   const clear = () => { boxes().forEach((x) => (x.checked = false)); setCount(0) }
 
@@ -39,10 +46,12 @@ export function BulkBar({ today }: { today: string }) {
             <option value="out_for_delivery">Start delivery</option>
             <option value="date">Move delivery date</option>
             <option value="cancelled">Cancel orders</option>
+            {admin ? <option value="delete">Delete (test orders)</option> : null}
+            {admin ? <option value="delete_web">Delete here + on website</option> : null}
           </select>
           {action === 'date' ? <input form="bulk" type="date" name="date" defaultValue={today} className="inp !h-10 !w-auto" aria-label="New delivery date" required /> : null}
-          <button form="bulk" className={`btn !h-10 ${action === 'cancelled' ? '!bg-none !bg-[#B42318]' : ''}`} disabled={pending}
-            onClick={(e) => { if (action === 'cancelled' && !window.confirm(`Cancel ${count} order${count === 1 ? '' : 's'}? Customers will not get a delivery.`)) e.preventDefault() }}>{pending ? 'Saving…' : 'Apply'}</button>
+          <button form="bulk" className={`btn !h-10 ${danger ? '!bg-none !bg-[#B42318]' : ''}`} disabled={pending}
+            onClick={(e) => { const q = CONFIRM[action]?.(count); if (q && !window.confirm(q)) e.preventDefault() }}>{pending ? 'Saving…' : danger && action !== 'cancelled' ? <><Icon name="trash" size={16} />Delete</> : 'Apply'}</button>
           <button type="button" className="btn2 ib !w-10 !h-10" onClick={clear} aria-label="Clear ticks"><Icon name="x" size={16} /></button>
           {state?.message && !state.ok ? <p role="alert" className="w-full text-[13px] text-[#B42318]">{state.message}</p> : null}
         </div>

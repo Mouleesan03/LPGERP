@@ -13,7 +13,7 @@ export const writeBackOn = (s: OrgSettings | null | undefined) => env.wooConfigu
 
 const UA = 'HertsGas-ERP/1.0 (+https://hertsgas-erp.vercel.app)'
 
-async function woo<T>(method: 'GET' | 'PUT' | 'POST', path: string, body?: unknown): Promise<T> {
+async function woo<T>(method: 'GET' | 'PUT' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<T> {
   const auth = Buffer.from(`${env.wooConsumerKey()}:${env.wooConsumerSecret()}`).toString('base64')
   const res = await fetch(`${env.wooStoreUrl()}/wp-json/wc/v3/${path}`, {
     method,
@@ -100,6 +100,17 @@ export async function pullProducts(orgId: string) {
     }
   }
   return { checked: data?.length ?? 0, updated, errors }
+}
+
+/** Move website orders to the WooCommerce bin (e.g. test orders). Needs the Read/Write key. Never throws. */
+export async function trashWooOrders(wooOrderIds: number[]): Promise<{ trashed: number; errors: string[] }> {
+  let trashed = 0
+  const errors: string[] = []
+  if (!env.wooConfigured()) return { trashed, errors: ['Website not connected'] }
+  for (const id of wooOrderIds) {
+    try { await woo('DELETE', `orders/${id}`); trashed++ } catch (e) { errors.push(`#${id}: ${(e as Error).message}`) }
+  }
+  return { trashed, errors }
 }
 
 /** Mark a website order Completed (WooCommerce then emails the customer). Never throws. */

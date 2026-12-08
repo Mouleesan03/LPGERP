@@ -111,8 +111,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: SP })
         </div>
       ) : null}
 
-      <BulkBar today={today} />
-      {orders.length ? <OrderList orders={orders} tz={tz} selectable={status !== 'delivered' && status !== 'cancelled'} /> : <Empty title={q ? 'No matching orders' : 'Nothing here'} body={q ? `Nothing found for “${q}”.` : 'Orders will show here as they come in.'} />}
+      <BulkBar today={today} admin={member.role === 'owner' || member.role === 'admin'} />
+      {orders.length ? <OrderList orders={orders} tz={tz} selectable /> : <Empty title={q ? 'No matching orders' : 'Nothing here'} body={q ? `Nothing found for “${q}”.` : 'Orders will show here as they come in.'} />}
 
       {(count ?? 0) > PAGE ? (
         <div className="flex justify-center gap-2 mt-5">

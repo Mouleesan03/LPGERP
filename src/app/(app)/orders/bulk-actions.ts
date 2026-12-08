@@ -2,14 +2,16 @@
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { requireStaff } from '@/lib/auth'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { pushProducts, syncOrderToWebsite, trashWooOrders, writeBackOn } from '@/lib/woo/write'
+import { after } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
-import { syncOrderToWebsite } from '@/lib/woo/write'
 
 export type BulkState = { ok?: boolean; message?: string } | undefined
 
 const schema = z.object({
   ids: z.array(z.uuid()).min(1, 'Tick at least one order').max(100, 'Up to 100 orders at a time'),
-  action: z.enum(['out_for_delivery', 'delivered', 'date', 'cancelled']),
+  action: z.enum(['out_for_delivery', 'delivered', 'date', 'cancelled', 'delete', 'delete_web']),
   date: z.string().optional(),
 })
 
@@ -27,6 +29,7 @@ export async function bulkOrders(_prev: BulkState, form: FormData): Promise<Bulk
   if (!p.success) return { ok: false, message: p.error.issues[0]?.message ?? 'Check the selection' }
   const { ids, action, date } = p.data
   if (action === 'date' && !z.iso.date().safeParse(date).success) return { ok: false, message: 'Pick a delivery date' }
+  if (action === 'delete' || action === 'delete_web') return deleteOrders(member, ids, action === 'delete_web')
 
   const supabase = await createClient()
   const org = member.org.id
@@ -45,4 +48,31 @@ export async function bulkOrders(_prev: BulkState, form: FormData): Promise<Bulk
   const skipped = ids.length - list.length
   const verb = action === 'date' ? `moved to ${date}` : action === 'delivered' ? 'marked delivered' : action === 'cancelled' ? 'cancelled' : 'set out for delivery'
   return { ok: true, message: `${list.length} order${list.length === 1 ? '' : 's'} ${verb}.${skipped ? ` ${skipped} skipped (already finished).` : ''}` }
+}
+
+/**
+ * Owner/admin only: remove orders completely (e.g. test orders), with their items and history.
+ * With "also on website", website orders are moved to the WooCommerce bin too, so no sync brings them back.
+ */
+async function deleteOrders(member: Awaited<ReturnType<typeof requireStaff>>, ids: string[], alsoWebsite: boolean): Promise<BulkState> {
+  if (member.role !== 'owner' && member.role !== 'admin') return { ok: false, message: 'Only an owner or admin can delete orders.' }
+  const org = member.org.id
+  // Row security has no delete rule, so use the server key after the role check, always scoped to this business.
+  const db = createAdminClient()
+  const { data: rows } = await db.from('orders').select('id, woo_order_id, order_items ( product_id )').eq('org_id', org).in('id', ids)
+  const list = (rows ?? []) as { id: string; woo_order_id: number | null; order_items: { product_id: string | null }[] }[]
+  if (!list.length) return { ok: false, message: 'Nothing to delete.' }
+  const productIds = [...new Set(list.flatMap((o) => o.order_items.map((i) => i.product_id)).filter(Boolean) as string[])]
+  const wooIds = list.map((o) => o.woo_order_id).filter((x): x is number => x != null)
+  await db.from('notifications').delete().eq('org_id', org).in('link', list.map((o) => `/orders/${o.id}`))
+  const { error } = await db.from('orders').delete().eq('org_id', org).in('id', list.map((o) => o.id))
+  if (error) return { ok: false, message: 'Could not delete. Try again.' }
+  let webNote = ''
+  if (alsoWebsite && wooIds.length) {
+    const r = await trashWooOrders(wooIds)
+    webNote = r.errors.length ? ` Website: ${r.trashed} moved to bin, ${r.errors.length} failed (${r.errors[0]}).` : ` ${r.trashed} also moved to the website bin.`
+  } else if (wooIds.length) webNote = ` ${wooIds.length} website order${wooIds.length === 1 ? ' is' : 's are'} still on the website.`
+  if (writeBackOn(member.org.settings) && productIds.length) after(() => pushProducts(org, productIds).then(() => undefined))
+  revalidatePath('/', 'layout')
+  return { ok: true, message: `${list.length} order${list.length === 1 ? '' : 's'} deleted.${webNote}` }
 }
