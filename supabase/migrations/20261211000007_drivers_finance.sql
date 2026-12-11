@@ -107,8 +107,13 @@ drop policy if exists customer_addresses_driver_read on public.customer_addresse
 create policy orders_driver_read on public.orders for select to authenticated
   using (driver_id = (select auth.uid()) and private.has_org_role(org_id, array['driver']::public.member_role[]));
 create policy order_items_driver_read on public.order_items for select to authenticated
-  using (exists (select 1 from public.orders o where o.id = order_id and o.driver_id = (select auth.uid())));
+  using (exists (select 1 from public.orders o where o.id = order_items.order_id and o.driver_id = (select auth.uid())));
 create policy customers_driver_read on public.customers for select to authenticated
-  using (exists (select 1 from public.orders o where o.customer_id = id and o.driver_id = (select auth.uid())));
+  using (exists (select 1 from public.orders o where o.customer_id = customers.id and o.driver_id = (select auth.uid())));
 create policy customer_addresses_driver_read on public.customer_addresses for select to authenticated
-  using (exists (select 1 from public.orders o where o.address_id = id and o.driver_id = (select auth.uid())));
+  using (exists (select 1 from public.orders o where o.address_id = customer_addresses.id and o.driver_id = (select auth.uid())));
+
+-- Shows a result row when everything above worked.
+select 'Migration 007 done' as result,
+       (select count(*) from public.payments) as payments_in_ledger,
+       (select count(*) from public.orders where driver_id is not null) as orders_with_driver;
