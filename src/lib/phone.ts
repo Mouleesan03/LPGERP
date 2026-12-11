@@ -26,6 +26,16 @@ const addrText = (a: Addr) => [a.line1, a.line2, a.town, a.postcode].filter(Bool
 /** Google Maps directions to one address (opens the Maps app on phones). */
 export const mapsLink = (a: Addr) => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(addrText(a))}&travelmode=driving`
 
+/** Waze directions: exact pin when we know it, otherwise the address (Waze finds UK postcodes). */
+export const wazeLink = (a: Addr, p?: { lat: number; lng: number } | null) =>
+  p ? `https://waze.com/ul?ll=${p.lat},${p.lng}&navigate=yes` : `https://waze.com/ul?q=${encodeURIComponent(addrText(a))}&navigate=yes`
+
+export type MapApp = 'google' | 'waze'
+/** Cookie that remembers the driver's sat nav app on their phone. */
+export const MAP_COOKIE = 'hg_map'
+/** Sat nav link in the app the driver picked. */
+export const navLink = (app: MapApp, a: Addr, p?: { lat: number; lng: number } | null) => (app === 'waze' ? wazeLink(a, p) : mapsLink(a))
+
 /**
  * One Google Maps route through several stops, from the depot and back. Google allows about 9 stops
  * in between, so longer runs are split into legs (each leg starts where the last ended).

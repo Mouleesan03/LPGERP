@@ -2,7 +2,7 @@ import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 import { isDemo } from '@/lib/demo/flag'
 
-const PUBLIC_PATHS = ['/login', '/api/webhooks', '/api/cron', '/api/invoices'] // invoices check a signed token or staff session themselves
+const PUBLIC_PATHS = ['/login', '/api/webhooks', '/api/cron', '/api/invoices', '/pwa-icon', '/apple-icon', '/sw.js'] // invoices check a signed token or staff session themselves
 
 /** Refreshes the Supabase session cookie and sends signed-out visitors to /login. */
 export async function proxy(request: NextRequest) {

@@ -6,7 +6,6 @@ export const metadata: Metadata = { title: 'Sign in' }
 
 const MESSAGES: Record<string, string> = {
   'no-access': 'Your account is not linked to a business yet. Ask the owner to add you.',
-  'drivers-use-driver-app': 'Drivers use the driver app, which arrives in Phase 2.',
 }
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string; error?: string }> }) {
