@@ -15,15 +15,22 @@ export default async function NewOrderPage({ searchParams }: { searchParams: Pro
   const s = member.org.settings
   // "Order again": copy the products, customer and address of an earlier order.
   const { data: prev } = z.uuid().safeParse(sp.repeat).success
-    ? await supabase.from('orders').select('customer_id, address_id, order_items ( product_id, quantity, cylinder_option )').eq('org_id', member.org.id).eq('id', sp.repeat!).maybeSingle()
+    ? await supabase.from('orders').select('customer_id, address_id, order_items ( product_id, quantity, cylinder_option, unit_price_pence, cylinder_charge_pence )').eq('org_id', member.org.id).eq('id', sp.repeat!).maybeSingle()
     : { data: null }
   const customerId = prev?.customer_id ?? sp.customer
   const [{ data: products }, preset] = await Promise.all([
     supabase.from('products').select('id, name, category, size_kg, is_cylinder, price_pence, cylinder_charge_pence, vat_rate, image_url').eq('org_id', member.org.id).eq('active', true).order('sort_order'),
     customerId ? getCustomerForOrder(customerId) : Promise.resolve(null),
   ])
-  const repeat = ((prev?.order_items ?? []) as { product_id: string | null; quantity: number; cylinder_option: 'exchange' | 'new' | null }[])
-    .filter((i) => i.product_id).map((i) => ({ productId: i.product_id!, qty: i.quantity, cylinder: i.cylinder_option }))
+  // A price that differs from today's list is copied and shown in orange, so staff can keep it or tap "Normal price".
+  const priceList = new Map((products ?? []).map((p) => [p.id, p]))
+  const repeat = ((prev?.order_items ?? []) as { product_id: string | null; quantity: number; cylinder_option: 'exchange' | 'new' | null; unit_price_pence: number; cylinder_charge_pence: number }[])
+    .filter((i) => i.product_id).map((i) => {
+      const p = priceList.get(i.product_id!)
+      const was = i.unit_price_pence + i.cylinder_charge_pence
+      const now = p ? p.price_pence + (i.cylinder_option === 'new' ? p.cylinder_charge_pence : 0) : was
+      return { productId: i.product_id!, qty: i.quantity, cylinder: i.cylinder_option, price: was !== now ? was : null }
+    })
   return (
     <NewOrderForm
       products={(products ?? []) as Product[]}

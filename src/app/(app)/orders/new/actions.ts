@@ -2,6 +2,7 @@
 import { syncOrderToWebsite } from '@/lib/woo/write'
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
+import { linePrice } from '@/lib/line-price'
 import { z } from 'zod'
 import { requireStaff } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
@@ -46,7 +47,7 @@ const orderSchema = z.object({
   newCustomer: customerSchema.optional(),
   addressId: z.uuid().optional(),
   newAddress: addressSchema.optional(),
-  items: z.array(z.object({ productId: z.uuid(), qty: z.number().int().min(1).max(50), cylinder: z.enum(['exchange', 'new']).nullable() })).min(1, 'Add at least one product').max(30),
+  items: z.array(z.object({ productId: z.uuid(), qty: z.number().int().min(1).max(50), cylinder: z.enum(['exchange', 'new']).nullable(), price: z.number().int().min(0).max(1000000).nullable().optional() })).min(1, 'Add at least one product').max(30),
   paymentPlan: z.enum(['driver_collects', 'prepaid', 'on_account']),
   paid: z.boolean().default(false),
   deliveryDate: z.iso.date(),
@@ -71,18 +72,19 @@ export async function createOrder(_prev: OrderState, form: FormData): Promise<Or
   const supabase = await createClient()
   const orgId = member.org.id
 
-  // Prices always come from the database, never from the browser.
+  // Normal prices come from the database; staff may type an agreed price for this order (recorded in the history).
   const ids = [...new Set(o.items.map((i) => i.productId))]
   const { data: products } = await supabase.from('products').select('id, name, is_cylinder, price_pence, cylinder_charge_pence, vat_rate, active').eq('org_id', orgId).in('id', ids)
   const byId = new Map((products ?? []).map((p) => [p.id, p]))
   if (byId.size !== ids.length) return { error: 'A product is no longer available. Refresh and try again.' }
 
+  const customPrices: string[] = []
   const lines = o.items.map((i) => {
     const p = byId.get(i.productId)!
     const opt = p.is_cylinder ? i.cylinder ?? 'exchange' : null
-    const charge = opt === 'new' ? p.cylinder_charge_pence : 0
-    const line = (p.price_pence + charge) * i.qty
-    return { org_id: orgId, product_id: p.id, description: p.name, quantity: i.qty, cylinder_option: opt, unit_price_pence: p.price_pence, cylinder_charge_pence: charge, vat_rate: Number(p.vat_rate), line_total_pence: line }
+    const { custom, ...money } = linePrice(p, opt, i.qty, i.price)
+    if (custom) customPrices.push(p.name)
+    return { org_id: orgId, product_id: p.id, description: p.name, quantity: i.qty, cylinder_option: opt, ...money, vat_rate: Number(p.vat_rate) }
   })
   // Delivery charge (free / £15 / £30 by distance, like the website) goes on as its own line, at the goods' VAT rate.
   if (o.deliveryPence > 0) {
@@ -131,7 +133,7 @@ export async function createOrder(_prev: OrderState, form: FormData): Promise<Or
       await supabase.from('orders').update({ status: 'cancelled', delivery_notes: 'Auto-cancelled: items failed to save' }).eq('id', order.id)
       throw new Error(itemErr.message)
     }
-    await supabase.from('order_events').insert({ org_id: orgId, order_id: order.id, type: 'created', to_status: 'received', note: `Taken by ${member.fullName}`, actor_id: member.userId })
+    await supabase.from('order_events').insert({ org_id: orgId, order_id: order.id, type: 'created', to_status: 'received', note: `Taken by ${member.fullName}${customPrices.length ? ` · own price: ${customPrices.join(', ')}` : ''}`, actor_id: member.userId })
     orderId = order.id
   } catch (e) {
     console.error('createOrder', e)

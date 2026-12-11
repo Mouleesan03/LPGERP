@@ -3,6 +3,7 @@ import { DELIVERY_LINE } from '@/lib/delivery'
 import { revalidatePath } from 'next/cache'
 import { syncOrderToWebsite } from '@/lib/woo/write'
 import { redirect } from 'next/navigation'
+import { linePrice } from '@/lib/line-price'
 import { z } from 'zod'
 import { requireAdmin, requireStaff } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
@@ -96,10 +97,10 @@ export async function updateOrderDetails(form: FormData) {
   revalidatePath(`/orders/${p.id}`)
 }
 
-const itemsSchema = z.array(z.object({ productId: z.uuid(), qty: z.number().int().min(1).max(50), cylinder: z.enum(['exchange', 'new']).nullable() })).min(1, 'Keep at least one product').max(30)
+const itemsSchema = z.array(z.object({ productId: z.uuid(), qty: z.number().int().min(1).max(50), cylinder: z.enum(['exchange', 'new']).nullable(), price: z.number().int().min(0).max(1000000).nullable().optional() })).min(1, 'Keep at least one product').max(30)
 export type ItemsState = { ok?: boolean; error?: string } | undefined
 
-/** Change what is on an order before it leaves the depot. Prices always come from the database. */
+/** Change what is on an order before it leaves the depot. Normal prices come from the database; a price kept or typed for this order is sent per line. */
 export async function updateOrderItems(_prev: ItemsState, form: FormData): Promise<ItemsState> {
   const member = await requireStaff()
   const id = z.uuid().safeParse(form.get('id'))
@@ -120,8 +121,8 @@ export async function updateOrderItems(_prev: ItemsState, form: FormData): Promi
   const lines = items.data.map((i) => {
     const p = byId.get(i.productId)!
     const opt = p.is_cylinder ? i.cylinder ?? 'exchange' : null
-    const charge = opt === 'new' ? p.cylinder_charge_pence : 0
-    return { org_id: orgId, order_id: id.data, product_id: p.id, description: p.name, quantity: i.qty, cylinder_option: opt, unit_price_pence: p.price_pence, cylinder_charge_pence: charge, vat_rate: Number(p.vat_rate), line_total_pence: (p.price_pence + charge) * i.qty }
+    const m = linePrice(p, opt, i.qty, i.price)
+    return { org_id: orgId, order_id: id.data, product_id: p.id, description: p.name, quantity: i.qty, cylinder_option: opt, unit_price_pence: m.unit_price_pence, cylinder_charge_pence: m.cylinder_charge_pence, line_total_pence: m.line_total_pence, vat_rate: Number(p.vat_rate) }
   })
   // Keep the delivery charge line when the products change.
   const { data: kept } = await supabase.from('order_items').select('org_id, order_id, product_id, description, quantity, cylinder_option, unit_price_pence, cylinder_charge_pence, vat_rate, line_total_pence').eq('order_id', id.data).eq('org_id', orgId).is('product_id', null).eq('description', DELIVERY_LINE)

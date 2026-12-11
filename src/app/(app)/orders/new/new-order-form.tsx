@@ -4,12 +4,13 @@ import { useActionState, useEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from '@/components/ui/icon'
 import { Avatar, customerName } from '@/components/ui/status'
 import { ProductThumb } from '@/components/ui/product-thumb'
+import { PriceEdit } from '@/components/ui/price-edit'
 import { DELIVERY_SLOTS } from '@/lib/payments'
 import { deliveryCharge, fmtMiles, roadMiles, type DeliveryRules } from '@/lib/delivery'
 import { createOrder, getCustomerForOrder, type FoundCustomer, type OrderState } from './actions'
 
 export type Product = { id: string; name: string; category: string; size_kg: number | null; is_cylinder: boolean; price_pence: number; cylinder_charge_pence: number; vat_rate: number; image_url: string | null }
-type Line = { productId: string; qty: number; cylinder: 'exchange' | 'new' | null }
+type Line = { productId: string; qty: number; cylinder: 'exchange' | 'new' | null; price?: number | null } // price: agreed price each for this order (null = normal)
 
 const gbp = (p: number) => new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }).format(p / 100)
 const CATS: [string, string][] = [['propane', 'Propane'], ['butane', 'Butane'], ['bbq_patio', 'BBQ & Patio'], ['forklift', 'Forklift'], ['accessory', 'Parts']]
@@ -37,8 +38,10 @@ export function NewOrderForm({ products, suggestedDate, cutoff, preset, presetAd
   const [feeFor, setFeeFor] = useState<{ key: string; pence: number } | null>(null) // a charge picked by hand, for this address only
 
   const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products])
-  const total = lines.reduce((a, l) => { const p = byId.get(l.productId)!; return a + (p.price_pence + (l.cylinder === 'new' ? p.cylinder_charge_pence : 0)) * l.qty }, 0)
-  const vat = lines.reduce((a, l) => { const p = byId.get(l.productId)!; const g = (p.price_pence + (l.cylinder === 'new' ? p.cylinder_charge_pence : 0)) * l.qty; return a + Math.round((g * p.vat_rate) / (100 + p.vat_rate)) }, 0)
+  const normal = (l: Line) => { const p = byId.get(l.productId)!; return p.price_pence + (l.cylinder === 'new' ? p.cylinder_charge_pence : 0) }
+  const each = (l: Line) => l.price ?? normal(l)
+  const total = lines.reduce((a, l) => a + each(l) * l.qty, 0)
+  const vat = lines.reduce((a, l) => { const r = byId.get(l.productId)!.vat_rate; const g = each(l) * l.qty; return a + Math.round((g * r) / (100 + r)) }, 0)
   const count = lines.reduce((a, l) => a + l.qty, 0)
 
   const chosenAddr = customer && addressId && addressId !== 'new' ? customer.customer_addresses.find((a) => a.id === addressId) : null
@@ -60,7 +63,7 @@ export function NewOrderForm({ products, suggestedDate, cutoff, preset, presetAd
   const feeOptions: [number, string][] = [[0, 'Free'], [rules.tier1_pence, gbp(rules.tier1_pence).replace('.00', '')], [rules.tier2_pence, gbp(rules.tier2_pence).replace('.00', '')]]
 
   const add = (p: Product) => setLines((prev) => {
-    const i = prev.findIndex((l) => l.productId === p.id && l.cylinder === (p.is_cylinder ? 'exchange' : null))
+    const i = prev.findIndex((l) => l.productId === p.id && l.cylinder === (p.is_cylinder ? 'exchange' : null) && l.price == null)
     if (i >= 0) return prev.map((l, j) => (j === i ? { ...l, qty: Math.min(50, l.qty + 1) } : l))
     return [...prev, { productId: p.id, qty: 1, cylinder: p.is_cylinder ? 'exchange' : null }]
   })
@@ -196,13 +199,13 @@ export function NewOrderForm({ products, suggestedDate, cutoff, preset, presetAd
               {lines.map((l, i) => {
                 const p = byId.get(l.productId)!
                 return (
-                  <li key={`${l.productId}-${l.cylinder}`} className="py-3">
-                    <div className="flex items-start gap-2"><span className="flex-1 text-sm font-medium">{p.name}</span><span className="num text-sm font-semibold">{gbp((p.price_pence + (l.cylinder === 'new' ? p.cylinder_charge_pence : 0)) * l.qty)}</span></div>
+                  <li key={`${l.productId}-${l.cylinder}-${i}`} className="py-3">
+                    <div className="flex items-start gap-2"><span className="flex-1 min-w-0"><span className="block text-sm font-medium">{p.name}</span><PriceEdit value={l.price ?? null} normal={normal(l)} label={p.name} onChange={(v) => update(i, { price: v })} /></span><span className="num text-sm font-semibold">{gbp(each(l) * l.qty)}</span></div>
                     <div className="flex items-center gap-2 mt-2">
                       {p.is_cylinder ? (
                         <div className="seg !p-0.5 text-xs" role="radiogroup" aria-label={`${p.name} cylinder`}>
-                          <button type="button" role="radio" aria-checked={l.cylinder === 'exchange'} className="!h-8 !px-2.5" onClick={() => update(i, { cylinder: 'exchange' })}>Exchange</button>
-                          <button type="button" role="radio" aria-checked={l.cylinder === 'new'} className="!h-8 !px-2.5" onClick={() => update(i, { cylinder: 'new' })}>New +{gbp(p.cylinder_charge_pence)}</button>
+                          <button type="button" role="radio" aria-checked={l.cylinder === 'exchange'} className="!h-8 !px-2.5" onClick={() => update(i, { cylinder: 'exchange', price: l.cylinder === 'exchange' ? l.price : null })}>Exchange</button>
+                          <button type="button" role="radio" aria-checked={l.cylinder === 'new'} className="!h-8 !px-2.5" onClick={() => update(i, { cylinder: 'new', price: l.cylinder === 'new' ? l.price : null })}>New +{gbp(p.cylinder_charge_pence)}</button>
                         </div>
                       ) : null}
                       <div className="ml-auto flex items-center gap-1">
