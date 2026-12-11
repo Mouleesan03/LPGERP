@@ -6,13 +6,15 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { pushProducts, syncOrderToWebsite, trashWooOrders, writeBackOn } from '@/lib/woo/write'
 import { after } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { assignOrders } from '@/lib/assign'
 
 export type BulkState = { ok?: boolean; message?: string } | undefined
 
 const schema = z.object({
   ids: z.array(z.uuid()).min(1, 'Tick at least one order').max(100, 'Up to 100 orders at a time'),
-  action: z.enum(['out_for_delivery', 'delivered', 'date', 'cancelled', 'delete', 'delete_web']),
+  action: z.enum(['out_for_delivery', 'delivered', 'date', 'cancelled', 'delete', 'delete_web', 'driver']),
   date: z.string().optional(),
+  driver: z.string().optional(),
 })
 
 // Which orders each action may touch, so a bulk click never undoes finished work.
@@ -25,11 +27,18 @@ const FROM: Record<string, string[]> = {
 
 export async function bulkOrders(_prev: BulkState, form: FormData): Promise<BulkState> {
   const member = await requireStaff()
-  const p = schema.safeParse({ ids: form.getAll('ids').map(String), action: form.get('action'), date: String(form.get('date') ?? '') || undefined })
+  const p = schema.safeParse({ ids: form.getAll('ids').map(String), action: form.get('action'), date: String(form.get('date') ?? '') || undefined, driver: String(form.get('driver') ?? '') })
   if (!p.success) return { ok: false, message: p.error.issues[0]?.message ?? 'Check the selection' }
   const { ids, action, date } = p.data
   if (action === 'date' && !z.iso.date().safeParse(date).success) return { ok: false, message: 'Pick a delivery date' }
   if (action === 'delete' || action === 'delete_web') return deleteOrders(member, ids, action === 'delete_web')
+  if (action === 'driver') {
+    const d = p.data.driver ? z.uuid().safeParse(p.data.driver) : null
+    if (d && !d.success) return { ok: false, message: 'Pick a driver' }
+    const r = await assignOrders(member, ids, d?.data ?? null)
+    revalidatePath('/', 'layout')
+    return r
+  }
 
   const supabase = await createClient()
   const org = member.org.id

@@ -52,12 +52,21 @@ export const getMember = cache(async (): Promise<Member> => {
   }
 })
 
-/** Office staff only (owner, admin, office). Drivers are sent to their own app in Phase 2. */
+/** Office staff only (owner, admin, office). Drivers are sent to their own jobs screen. */
 export async function requireStaff() {
   const member = await getMember()
-  if (member.role === 'driver') redirect('/login?error=drivers-use-driver-app')
+  if (member.role === 'driver') redirect('/driver')
   return member
 }
+
+/** Drivers only: everyone else goes back to the office app. */
+export async function requireDriver() {
+  const member = await getMember()
+  if (member.role !== 'driver') redirect('/')
+  return member
+}
+
+export const isManager = (role: Role) => role === 'owner' || role === 'admin'
 
 export async function requireAdmin() {
   const member = await getMember()

@@ -123,8 +123,9 @@ export function AddExpenseButton({ today }: { today: string }) {
           <label className="col-span-2"><span className="lbl">Type</span>
             <select className="inp" name="category" defaultValue="fuel">{EXPENSE_CATEGORIES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
           </label>
-          <label><span className="lbl">Amount (£)</span><input className="inp num" name="amount" inputMode="decimal" required placeholder="45.00" data-autofocus /></label>
-          <label><span className="lbl">Date</span><input className="inp" type="date" name="spent_on" defaultValue={today} max={today} required /></label>
+          <label><span className="lbl">Amount ex VAT (£)</span><input className="inp num" name="amount" inputMode="decimal" required placeholder="45.00" data-autofocus /></label>
+          <label><span className="lbl">VAT paid (£) <span className="font-normal text-[#A3A3A3]">if any</span></span><input className="inp num" name="vat" inputMode="decimal" placeholder="9.00" /></label>
+          <label className="col-span-2"><span className="lbl">Date</span><input className="inp" type="date" name="spent_on" defaultValue={today} max={today} required /></label>
           <label className="col-span-2"><span className="lbl">Note <span className="font-normal text-[#A3A3A3]">(optional)</span></span><input className="inp" name="description" maxLength={200} placeholder="e.g. Diesel, Shell Hemel" /></label>
         </form>
       </Modal>

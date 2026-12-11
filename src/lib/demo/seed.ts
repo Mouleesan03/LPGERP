@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { DEMO_USER_ID } from './flag'
+import { DEMO_DRIVERS, DEMO_USER_ID } from './flag'
 import type { Store } from './db'
 
 type Row = Record<string, unknown>
@@ -92,8 +92,11 @@ export function seedDemo(): Store {
       settings: { timezone: 'Europe/London', cutoff: '14:00', depot_postcode: 'HP1 3BP', depot_lat: 51.7807, depot_lng: -0.5196, cylinder_charge_pence: 5000, working_days: [1, 2, 3, 4, 5] },
       woo_last_synced_at: new Date(Date.now() - 6 * 60000).toISOString(), created_at: new Date().toISOString(),
     }],
-    memberships: [{ user_id: DEMO_USER_ID, org_id: orgId, role: 'owner', full_name: 'Demo Admin', active: true, created_at: new Date().toISOString() }],
-    customers: [], customer_addresses: [], products: [], orders: [], order_items: [], order_events: [], woo_sync_events: [], notifications: [], expenses: [],
+    memberships: [
+      { user_id: DEMO_USER_ID, org_id: orgId, role: 'owner', full_name: 'Demo Admin', email: 'demo@hertsgas.local', phone: '', active: true, created_at: new Date().toISOString() },
+      ...DEMO_DRIVERS.map((d) => ({ user_id: d.id, org_id: orgId, role: 'driver', full_name: d.name, email: d.email, phone: d.phone, active: true, created_at: new Date().toISOString() })),
+    ],
+    customers: [], customer_addresses: [], products: [], orders: [], order_items: [], order_events: [], woo_sync_events: [], notifications: [], expenses: [], payments: [], cash_handovers: [],
   }
   const s: Store = { tables: t, seq: 0 }
   const org = t.organizations[0]
@@ -161,6 +164,7 @@ export function seedDemo(): Store {
       payment_method: pay.method, payment_method_title: pay.title, paid_at: pay.paid ? new Date(web ? Date.parse(createdAt) + 60000 : Date.parse(deliveredAt ?? createdAt) + 60000).toISOString() : null,
       delivery_slot: SLOTS[n % SLOTS.length], delivered_at: deliveredAt, signed_name: '', signature_data: null,
       has_unmapped_items: false, created_by: web ? null : DEMO_USER_ID, created_at: createdAt, updated_at: createdAt,
+      driver_id: status === 'received' || status === 'cancelled' ? null : DEMO_DRIVERS[n % 2].id, paid_pence: paid ? total : 0,
     })
     lines.forEach((l) => t.order_items.push({ ...l, order_id: id }))
     t.order_events.push({ id: ++s.seq, org_id: orgId, order_id: id, type: 'created', from_status: null, to_status: 'received', note: web ? `Imported from website order #${88000 + n}` : 'Taken by Demo Admin', actor_id: web ? null : DEMO_USER_ID, created_at: createdAt })
@@ -194,7 +198,7 @@ export function seedDemo(): Store {
   for (let day = -365; day <= 0; day++) {
     const d = londonDay(day)
     const wd = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', weekday: 'short' }).format(new Date(Date.now() + day * 86400000))
-    const add = (category: string, description: string, pence: number) => t.expenses.push({ id: randomUUID(), org_id: orgId, spent_on: d, category, description, amount_pence: pence, created_by: DEMO_USER_ID, created_at: new Date(Date.now() + day * 86400000).toISOString() })
+    const add = (category: string, description: string, pence: number) => t.expenses.push({ id: randomUUID(), org_id: orgId, spent_on: d, category, description, amount_pence: pence, vat_pence: ['fuel', 'vehicle', 'marketing', 'other'].includes(category) ? Math.round(pence * 0.2) : 0, created_by: DEMO_USER_ID, created_at: new Date(Date.now() + day * 86400000).toISOString() })
     if (d.endsWith('-01')) { add('rent', 'Yard and cylinder cage rent', 65000); add('marketing', 'Google Ads', 9000 + Math.round(rnd() * 6000)) }
     if (d.endsWith('-05')) add('insurance', 'Van and public liability insurance', 12400)
     if (d.endsWith('-15')) add('vehicle', 'Van lease', 31500)
@@ -203,6 +207,10 @@ export function seedDemo(): Store {
     if (d.endsWith('-20') && rnd() < 0.4) add('other', 'Hi-vis, gloves and cylinder tags', 2500 + Math.round(rnd() * 4000))
   }
   org.next_order_no = 10001 + n
+
+  // Payments ledger: one row per paid order (as the database backfill does)
+  const ledgerMethod = (m: unknown) => (['cash', 'card', 'bank_transfer', 'cheque'].includes(String(m)) ? String(m) : m ? 'online' : 'other')
+  for (const o of t.orders) if (o.payment_status === 'paid') t.payments.push({ id: randomUUID(), org_id: orgId, customer_id: o.customer_id, order_id: o.id, amount_pence: o.total_pence, method: ledgerMethod(o.payment_method), received_at: o.paid_at ?? o.delivered_at ?? o.created_at, driver_id: o.payment_method === 'cash' || o.payment_method === 'card' ? o.driver_id : null, note: '', created_by: null, created_at: o.paid_at ?? o.created_at })
 
   t.woo_sync_events.push({ id: ++s.seq, org_id: orgId, delivery_id: 'demo-fail', topic: 'order.updated', woo_id: 87990, payload: {}, status: 'failed', error: 'Website timed out (demo example)', attempts: 2, received_at: new Date(Date.now() - 3 * 3600000).toISOString(), processed_at: null })
 

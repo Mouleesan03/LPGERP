@@ -20,6 +20,8 @@ import { businessDetails } from '@/lib/invoice/business'
 import { documentTitle } from '@/lib/invoice/pdf'
 import { DELIVERY_SLOTS, paymentMethodLabel } from '@/lib/payments'
 import { DeliverButton, InvoiceShare, MarkPaidButton } from './order-actions'
+import { DriverPick } from './driver-pick'
+import { driversOf } from '@/lib/team'
 import { EditItemsButton, type EditProduct } from './edit-items'
 
 export const metadata = { title: 'Order' }
@@ -41,8 +43,9 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   if (!o) notFound()
   const a = (o.delivery_address ?? {}) as Addr
   const name = customerName(o.customers)
-  // The owner delivers for now, so "Assigned" (a driver) only shows if an order is actually in that state.
-  const STEPS: string[] = o.status === 'assigned' ? ['received', 'assigned', 'out_for_delivery', 'delivered'] : ['received', 'out_for_delivery', 'delivered']
+  const drivers = (await driversOf(member.org.id)).map((d) => ({ id: d.user_id, name: d.full_name }))
+  // "Assigned" (a driver) shows once the business has drivers or the order has one.
+  const STEPS: string[] = o.status === 'assigned' || o.driver_id || drivers.length ? ['received', 'assigned', 'out_for_delivery', 'delivered'] : ['received', 'out_for_delivery', 'delivered']
   const stepIndex = STEPS.indexOf(o.status)
   // The one obvious next move for this order, plus the less common exits
   const NEXT: Record<string, { to: string; label: string; icon: IconName } | undefined> = {
@@ -193,6 +196,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                 })}
               </ol>
             )}
+            {drivers.length || o.driver_id ? <DriverPick id={o.id} driverId={o.driver_id} drivers={drivers} locked={['delivered', 'cancelled'].includes(o.status)} /> : null}
             {o.status === 'out_for_delivery' ? <DeliverButton {...deliverProps} label="Delivered" icon="check" /> : primary ? (
               <div className="flex flex-col gap-2">
                 <form action={setOrderStatus}><input type="hidden" name="id" value={o.id} /><input type="hidden" name="status" value={primary.to} /><SubmitButton className="btn w-full"><Icon name={primary.icon} size={18} />{primary.label}</SubmitButton></form>
@@ -214,7 +218,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
               <span className={`w-11 h-11 rounded-2xl flex items-center justify-center flex-none ${paid ? 'bg-[#ECFDF3] text-[#067647]' : o.payment_plan === 'on_account' ? 'bg-[#EFF4FF] text-[#1849A9]' : 'bg-[#FEF3F2] text-[#B42318]'}`}><Icon name={paid ? 'check' : o.payment_plan === 'on_account' ? 'file' : 'coins'} size={20} /></span>
               <div className="flex-1 min-w-0">
                 <div className="num text-xl font-semibold leading-tight">{formatPence(o.total_pence)}</div>
-                <div className={`text-[13px] font-medium truncate ${paid ? 'text-[#067647]' : o.payment_plan === 'on_account' ? 'text-[#1849A9]' : 'text-[#B42318]'}`}>{paid ? (method || 'Paid') : o.payment_plan === 'on_account' ? 'On account' : o.payment_plan === 'prepaid' ? 'Awaiting payment' : 'Collect on delivery'}{paid && o.paid_at ? <span className="text-[#A3A3A3] font-normal"> · {formatDateTime(o.paid_at, tz)}</span> : null}</div>
+                <div className={`text-[13px] font-medium truncate ${paid ? 'text-[#067647]' : o.payment_plan === 'on_account' ? 'text-[#1849A9]' : 'text-[#B42318]'}`}>{paid ? (method || 'Paid') : o.paid_pence > 0 ? `${formatPence(o.paid_pence)} paid · ${formatPence(o.total_pence - o.paid_pence)} left` : o.payment_plan === 'on_account' ? 'On account' : o.payment_plan === 'prepaid' ? 'Awaiting payment' : 'Collect on delivery'}{paid && o.paid_at ? <span className="text-[#A3A3A3] font-normal"> · {formatDateTime(o.paid_at, tz)}</span> : null}</div>
               </div>
               {!paid ? <MarkPaidButton id={o.id} total={o.total_pence} /> : null}
             </div>

@@ -10,8 +10,19 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { MANUAL_METHODS, PAYMENT_METHODS } from '@/lib/payments'
 import { vatFromGross } from '@/lib/money'
+import { assignOrders } from '@/lib/assign'
 
 
+
+/** Give this order to a driver, or take it back (empty). */
+export async function assignDriver(form: FormData) {
+  const member = await requireStaff()
+  const id = z.uuid().parse(form.get('id'))
+  const raw = String(form.get('driver_id') ?? '')
+  await assignOrders(member, [id], raw ? z.uuid().parse(raw) : null)
+  revalidatePath(`/orders/${id}`)
+  revalidatePath('/', 'layout')
+}
 
 const statusSchema = z.object({
   id: z.uuid(),

@@ -7,13 +7,17 @@ import { todayIn } from '@/lib/dates'
 
 const OPEN = ['received', 'assigned', 'out_for_delivery']
 
-/** Load the van: every not-started order for the day goes "Out for delivery". */
+/** Load the van: every not-started order for the day (or for one driver) goes "Out for delivery". */
 export async function startRun(form: FormData) {
   const member = await requireStaff()
   const date = z.iso.date().safeParse(form.get('date'))
   if (!date.success) return
+  const driver = String(form.get('driver') ?? '')
   const supabase = await createClient()
-  const { data: rows } = await supabase.from('orders').select('id, status').eq('org_id', member.org.id).eq('delivery_date', date.data).in('status', ['received', 'assigned'])
+  let q = supabase.from('orders').select('id, status').eq('org_id', member.org.id).eq('delivery_date', date.data).in('status', ['received', 'assigned'])
+  if (driver === 'none') q = q.is('driver_id', null)
+  else if (z.uuid().safeParse(driver).success) q = q.eq('driver_id', driver)
+  const { data: rows } = await q
   if (!rows?.length) return
   await supabase.from('orders').update({ status: 'out_for_delivery' }).eq('org_id', member.org.id).in('id', rows.map((r) => r.id))
   await supabase.from('order_events').insert(rows.map((r) => ({ org_id: member.org.id, order_id: r.id, type: 'status', from_status: r.status, to_status: 'out_for_delivery', note: 'Delivery run started', actor_id: member.userId })))

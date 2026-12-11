@@ -11,6 +11,7 @@ import { BulkBar } from './bulk-bar'
 import { DateFilter } from './date-filter'
 import { milesFor } from '@/lib/geo'
 import { depotFrom } from '@/lib/delivery'
+import { driversOf, firstName } from '@/lib/team'
 
 export const metadata = { title: 'Orders' }
 
@@ -64,13 +65,14 @@ export default async function OrdersPage({ searchParams }: { searchParams: SP })
   const tabCount: Record<string, number> = { open: cOpen.count ?? 0 }
   ORDER_STATUSES.forEach((s, i) => { tabCount[s.value] = cEach[i].count ?? 0 })
   const orders = (data ?? []) as unknown as OrderListItem[]
-  const dist = await milesFor(orders, depotFrom(member.org.settings))
+  const [dist, drivers] = await Promise.all([milesFor(orders, depotFrom(member.org.settings)), driversOf(member.org.id)])
+  for (const o of orders) o.driver = o.driver_id ? firstName(drivers.find((d) => d.user_id === o.driver_id)?.full_name ?? '') || null : null
   for (const o of orders) o.miles = dist.get(o)?.miles ?? null
   const near = sp.sort === 'near'
   if (near) orders.sort((a, b) => (a.miles ?? 1e9) - (b.miles ?? 1e9))
 
-  // No drivers yet: the Assigned tab only shows when an order is actually assigned
-  const tabs = [{ value: 'open', label: 'Open' }, ...ORDER_STATUSES.filter((s) => s.value !== 'assigned' || tabCount.assigned || status === 'assigned').map((s) => ({ value: s.value, label: s.label }))]
+  // The Assigned tab only shows once there are drivers or assigned orders
+  const tabs = [{ value: 'open', label: 'Open' }, ...ORDER_STATUSES.filter((s) => s.value !== 'assigned' || drivers.length || tabCount.assigned || status === 'assigned').map((s) => ({ value: s.value, label: s.label }))]
   const href = (patch: Record<string, string | undefined>) => {
     const p = new URLSearchParams()
     const merged = { status: sp.status, q: sp.q, source: sp.source, when: sp.when, date: sp.date, check: sp.check, sort: sp.sort, ...patch }
@@ -111,7 +113,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: SP })
         </div>
       ) : null}
 
-      <BulkBar today={today} admin={member.role === 'owner' || member.role === 'admin'} />
+      <BulkBar today={today} admin={member.role === 'owner' || member.role === 'admin'} drivers={drivers.map((d) => ({ id: d.user_id, name: d.full_name }))} />
       {orders.length ? <OrderList orders={orders} tz={tz} selectable /> : <Empty title={q ? 'No matching orders' : 'Nothing here'} body={q ? `Nothing found for “${q}”.` : 'Orders will show here as they come in.'} />}
 
       {(count ?? 0) > PAGE ? (

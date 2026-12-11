@@ -14,7 +14,7 @@ const CONFIRM: Record<string, (n: number) => string> = {
 const boxes = () => [...document.querySelectorAll<HTMLInputElement>('input[form="bulk"][name="ids"]')]
 
 /** Appears when orders are ticked in the list: change many orders in one go. */
-export function BulkBar({ today, admin = false }: { today: string; admin?: boolean }) {
+export function BulkBar({ today, admin = false, drivers = [] }: { today: string; admin?: boolean; drivers?: { id: string; name: string }[] }) {
   const router = useRouter()
   const [count, setCount] = useState(0)
   const [action, setAction] = useState('delivered')
@@ -44,6 +44,7 @@ export function BulkBar({ today, admin = false }: { today: string; admin?: boole
           <span className="font-semibold text-sm whitespace-nowrap">{count} ticked</span>
           <button type="button" className="text-sm font-semibold text-[#C2410C] px-1" onClick={all}>All on page</button>
           <select form="bulk" name="action" value={action} onChange={(e) => setAction(e.target.value)} className="inp !h-10 !w-auto flex-1 min-w-[150px]" aria-label="What to do">
+            {drivers.length ? <option value="driver">Give to driver</option> : null}
             <option value="delivered">Mark delivered</option>
             <option value="out_for_delivery">Start delivery</option>
             <option value="date">Move delivery date</option>
@@ -51,6 +52,12 @@ export function BulkBar({ today, admin = false }: { today: string; admin?: boole
             {admin ? <option value="delete">Delete (test orders)</option> : null}
             {admin ? <option value="delete_web">Delete here + on website</option> : null}
           </select>
+          {action === 'driver' ? (
+            <select form="bulk" name="driver" className="inp !h-10 !w-auto" aria-label="Driver" defaultValue={drivers[0]?.id}>
+              {drivers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+              <option value="">No driver (take off)</option>
+            </select>
+          ) : null}
           {action === 'date' ? <input form="bulk" type="date" name="date" defaultValue={today} className="inp !h-10 !w-auto" aria-label="New delivery date" required /> : null}
           <button form="bulk" className={`btn !h-10 ${danger ? '!bg-none !bg-[#B42318]' : ''}`} disabled={pending}
             onClick={(e) => { const q = CONFIRM[action]?.(count); if (q) { e.preventDefault(); setAsk(q) } }}>{pending ? 'Saving…' : danger && action !== 'cancelled' ? <><Icon name="trash" size={16} />Delete</> : 'Apply'}</button>

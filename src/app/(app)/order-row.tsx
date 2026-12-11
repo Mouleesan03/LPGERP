@@ -14,10 +14,12 @@ export type OrderListItem = {
   address_id?: string | null
   customer_addresses?: { lat: number | null; lng: number | null } | null
   miles?: number | null
+  driver_id?: string | null
+  driver?: string | null // first name, filled in by the page
 }
 
 export const ORDER_LIST_SELECT =
-  'id, order_no, status, source, payment_plan, payment_status, delivery_date, delivery_slot, total_pence, created_at, has_unmapped_items, address_id, delivery_address, customers ( first_name, last_name, company_name, phone ), order_items ( description, quantity, product_id, cylinder_option ), customer_addresses ( lat, lng )'
+  'id, order_no, status, driver_id, source, payment_plan, payment_status, delivery_date, delivery_slot, total_pence, created_at, has_unmapped_items, address_id, delivery_address, customers ( first_name, last_name, company_name, phone ), order_items ( description, quantity, product_id, cylinder_option ), customer_addresses ( lat, lng )'
 
 const itemsText = (o: OrderListItem) => o.order_items.filter((i) => !isDeliveryLine(i)).map((i) => `${i.quantity}× ${i.description}`).join(', ')
 
@@ -39,7 +41,7 @@ export function OrderList({ orders, tz, selectable = false }: { orders: OrderLis
                   <td className="td"><div className="flex items-center gap-2.5"><Avatar name={name} /><div className="min-w-0"><div className="font-medium truncate">{name}</div><div className="cap flex items-center gap-1.5 whitespace-nowrap"><span className="truncate">{o.delivery_address?.postcode ?? ''} {o.delivery_address?.town ?? ''}</span><Miles m={o.miles} /></div></div></div></td>
                   <td className="td hidden lg:table-cell max-w-[260px]"><span className="block truncate text-[#525252]">{itemsText(o)}</span></td>
                   <td className="td whitespace-nowrap">{formatDay(o.delivery_date, tz)}{slotShort(o.delivery_slot) ? <span className="block cap">{slotShort(o.delivery_slot)}</span> : null}</td>
-                  <td className="td"><div className="flex flex-col items-start gap-1"><StatusPill status={o.status} /><PaymentPill plan={o.payment_plan} status={o.payment_status} /></div></td>
+                  <td className="td"><div className="flex flex-col items-start gap-1"><StatusPill status={o.status} /><PaymentPill plan={o.payment_plan} status={o.payment_status} />{o.driver ? <DriverChip name={o.driver} /> : null}</div></td>
                   <td className="td text-right num font-semibold">{formatPence(o.total_pence)}</td>
                 </tr>
               )
@@ -54,13 +56,17 @@ export function OrderList({ orders, tz, selectable = false }: { orders: OrderLis
             <div key={o.id} className="card p-3.5 relative active:scale-[.99] transition-transform">
               <div className="flex items-center gap-2">{tick(o)}<SourceIcon source={o.source} /><Link href={`/orders/${o.id}`} className="font-semibold truncate after:absolute after:inset-0">{name}</Link><span className="ml-auto num font-semibold">{formatPence(o.total_pence)}</span></div>
               <div className="cap mt-1 flex items-center gap-1.5 min-w-0"><span className="num font-medium text-[#525252] flex-none">{o.order_no}</span><span className="flex-none">· {o.delivery_address?.postcode}</span><Miles m={o.miles} /><span className="truncate">· {itemsText(o)}</span></div>
-              <div className="mt-2.5 flex items-center gap-1.5"><StatusPill status={o.status} /><PaymentPill plan={o.payment_plan} status={o.payment_status} short />{o.has_unmapped_items ? <span className="src" style={{ background: '#FFFAEB', color: '#B54708' }}>CHECK</span> : null}<span className="cap ml-auto font-medium whitespace-nowrap">{formatDay(o.delivery_date, tz)}{slotShort(o.delivery_slot) ? ` · ${slotShort(o.delivery_slot)}` : ''}</span></div>
+              <div className="mt-2.5 flex items-center gap-1.5"><StatusPill status={o.status} /><PaymentPill plan={o.payment_plan} status={o.payment_status} short />{o.driver ? <DriverChip name={o.driver} /> : null}{o.has_unmapped_items ? <span className="src" style={{ background: '#FFFAEB', color: '#B54708' }}>CHECK</span> : null}<span className="cap ml-auto font-medium whitespace-nowrap">{formatDay(o.delivery_date, tz)}{slotShort(o.delivery_slot) ? ` · ${slotShort(o.delivery_slot)}` : ''}</span></div>
             </div>
           )
         })}
       </div>
     </>
   )
+}
+
+export function DriverChip({ name }: { name: string }) {
+  return <span className="src inline-flex items-center gap-1" style={{ background: '#EFF4FF', color: '#1849A9' }} title={`Driver: ${name}`}><Icon name="truck" size={11} />{name}</span>
 }
 
 /** "Morning (8am–12pm)" → "Morning"; "Any time" hidden to keep rows calm. */

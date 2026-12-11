@@ -11,7 +11,8 @@ import { Icon, WaIcon } from '@/components/ui/icon'
 import { customerName, StatusPill } from '@/components/ui/status'
 import { SubmitButton } from '@/components/ui/confirm-button'
 import { DeliverButton } from '../orders/[id]/order-actions'
-import { Miles } from '../order-row'
+import { DriverChip, Miles } from '../order-row'
+import { driversOf, firstName } from '@/lib/team'
 import { milesFor, nearestRoute } from '@/lib/geo'
 import { depotFrom, fmtMiles, isDeliveryLine } from '@/lib/delivery'
 import { moveOverdueToToday, startRun } from './actions'
@@ -25,14 +26,15 @@ type Stop = {
   customers: { first_name: string; last_name: string; company_name: string; phone: string } | null
   order_items: { description: string; quantity: number; cylinder_option: string | null; product_id: string | null }[]
   address_id: string | null; customer_addresses: { lat: number | null; lng: number | null } | null
+  driver_id: string | null
 }
-const SELECT = 'id, order_no, status, delivery_date, delivery_slot, delivery_notes, payment_plan, payment_status, total_pence, delivery_address, customers ( first_name, last_name, company_name, phone ), order_items ( description, quantity, cylinder_option, product_id ), address_id, customer_addresses ( lat, lng )'
+const SELECT = 'id, order_no, status, driver_id, delivery_date, delivery_slot, delivery_notes, payment_plan, payment_status, total_pence, delivery_address, customers ( first_name, last_name, company_name, phone ), order_items ( description, quantity, cylinder_option, product_id ), address_id, customer_addresses ( lat, lng )'
 const OPEN = ['received', 'assigned', 'out_for_delivery']
 
 /** Morning stops first, then afternoon, evening, any time. */
 const slotRank = (s: string) => (/morning|am\b/i.test(s) ? 0 : /afternoon|pm\b/i.test(s) ? 1 : /evening/i.test(s) ? 2 : 3)
 
-export default async function DeliveriesPage({ searchParams }: { searchParams: Promise<{ date?: string }> }) {
+export default async function DeliveriesPage({ searchParams }: { searchParams: Promise<{ date?: string; driver?: string }> }) {
   const sp = await searchParams
   const member = await requireStaff()
   const tz = member.org.settings.timezone
@@ -43,7 +45,13 @@ export default async function DeliveriesPage({ searchParams }: { searchParams: P
     supabase.from('orders').select(SELECT).eq('org_id', member.org.id).eq('delivery_date', date).in('status', [...OPEN, 'delivered', 'failed']),
     date === today ? supabase.from('orders').select('id', { count: 'exact' }).eq('org_id', member.org.id).lt('delivery_date', today).in('status', OPEN) : Promise.resolve({ data: [] }),
   ])
-  const all = ((day ?? []) as unknown as Stop[]).map((o) => ({ ...o, order_items: o.order_items.filter((i) => !isDeliveryLine(i)) }))
+  const drivers = await driversOf(member.org.id)
+  const everyone = ((day ?? []) as unknown as Stop[]).map((o) => ({ ...o, order_items: o.order_items.filter((i) => !isDeliveryLine(i)) }))
+  // One driver's run (or the jobs nobody has yet)
+  const who = sp.driver === 'none' || drivers.some((d) => d.user_id === sp.driver) ? sp.driver! : ''
+  const all = who ? everyone.filter((o) => (who === 'none' ? !o.driver_id : o.driver_id === who)) : everyone
+  const driverName = (id: string | null) => (id ? firstName(drivers.find((d) => d.user_id === id)?.full_name ?? '') : '')
+  const q = (patch: Record<string, string | undefined>) => { const p = new URLSearchParams(); const m = { date: date === today ? undefined : date, driver: who || undefined, ...patch }; Object.entries(m).forEach(([k, v]) => { if (v) p.set(k, v) }); const x = p.toString(); return x ? `/deliveries?${x}` : '/deliveries' }
   const shop = depotFrom(member.org.settings)
   const geo = await milesFor(all, shop)
   // Route: each time slot in turn; inside a slot, always the nearest next stop (starting from the shop).
@@ -79,11 +87,20 @@ export default async function DeliveriesPage({ searchParams }: { searchParams: P
     <>
       <PageHead title="Delivery run" sub={`${formatDay(date, tz)} · ${togo.length} to go${done.length ? ` · ${done.length} done` : ''}`}>
         <div className="flex items-center gap-1.5">
-          <Link href={`/deliveries?date=${addDays(date, -1)}`} className="btn2 ib" aria-label="Previous day"><Icon name="back" size={18} /></Link>
-          {date !== today ? <Link href="/deliveries" className="btn2 !h-11 text-sm">Today</Link> : null}
-          <Link href={`/deliveries?date=${addDays(date, 1)}`} className="btn2 ib" aria-label="Next day"><Icon name="chev" size={18} /></Link>
+          <Link href={q({ date: addDays(date, -1) })} className="btn2 ib" aria-label="Previous day"><Icon name="back" size={18} /></Link>
+          {date !== today ? <Link href={q({ date: undefined })} className="btn2 !h-11 text-sm">Today</Link> : null}
+          <Link href={q({ date: addDays(date, 1) })} className="btn2 ib" aria-label="Next day"><Icon name="chev" size={18} /></Link>
         </div>
       </PageHead>
+
+      {drivers.length ? (
+        <nav className="flex items-center gap-2 mb-4 overflow-x-auto -mx-1 px-1 pb-1 [scrollbar-width:none]" aria-label="Driver">
+          <Icon name="truck" size={16} className="text-[#A3A3A3] flex-none" />
+          {[{ id: '', label: 'Everyone', n: everyone.filter((o) => OPEN.includes(o.status)).length }, ...drivers.map((d) => ({ id: d.user_id, label: d.full_name, n: everyone.filter((o) => o.driver_id === d.user_id && OPEN.includes(o.status)).length })), { id: 'none', label: 'No driver', n: everyone.filter((o) => !o.driver_id && OPEN.includes(o.status)).length }].map((t) => (
+            <Link key={t.id || 'all'} href={q({ driver: t.id || undefined })} aria-current={who === t.id ? 'true' : undefined} className={`pill flex-none !py-1.5 ${who === t.id ? '!bg-ink !text-white' : '!bg-white border border-[#E5E5E5] !text-[#404040]'}`}>{t.label}<span className="num opacity-70">{t.n}</span></Link>
+          ))}
+        </nav>
+      ) : null}
 
       {overdue ? (
         <div role="status" className="card px-4 py-3 mb-4 flex flex-wrap items-center gap-3 !bg-[#FFFAEB] !border-[#FEDF89] text-[#B54708] text-sm">
@@ -120,7 +137,7 @@ export default async function DeliveriesPage({ searchParams }: { searchParams: P
                       <span className="flex items-center gap-2 mt-2.5">
                         {collect ? <span className="text-[15px] font-semibold text-[#B42318] flex items-center gap-1.5"><Icon name="coins" size={17} />Collect {formatPence(o.total_pence)}</span>
                           : <span className="text-[13px] font-medium text-[#067647] flex items-center gap-1.5"><Icon name="check" size={15} strokeWidth={2.4} />{o.payment_status === 'paid' ? 'Paid' : o.payment_plan === 'on_account' ? 'On account' : 'Awaiting payment'} · <span className="num text-[#404040]">{formatPence(o.total_pence)}</span></span>}
-                        <span className="cap num ml-auto">{o.order_no}</span>
+                        <span className="ml-auto flex items-center gap-1.5">{!who && driverName(o.driver_id) ? <DriverChip name={driverName(o.driver_id)} /> : null}<span className="cap num">{o.order_no}</span></span>
                       </span>
                     </span>
                   </Link>
@@ -149,7 +166,7 @@ export default async function DeliveriesPage({ searchParams }: { searchParams: P
                   </div>
                 ))}
               </div>
-              {notStarted ? <form action={startRun} className="mb-2"><input type="hidden" name="date" value={date} /><SubmitButton className="btn w-full"><Icon name="truck" size={18} />Start run ({notStarted})</SubmitButton></form> : null}
+              {notStarted ? <form action={startRun} className="mb-2"><input type="hidden" name="date" value={date} /><input type="hidden" name="driver" value={who} /><SubmitButton className="btn w-full"><Icon name="truck" size={18} />Start run ({notStarted})</SubmitButton></form> : null}
               {routes.map((r, i) => <a key={r} href={r} target="_blank" rel="noopener noreferrer" className="btn2 w-full mb-2"><Icon name="pin" size={17} />{routes.length > 1 ? `Route part ${i + 1}` : 'Open route in Google Maps'}</a>)}
               <p className="cap flex items-start gap-1.5"><Icon name="flame" size={13} className="mt-0.5 flex-none text-[#C2410C]" />From {depot}, morning first, then nearest next.{totalMiles ? ` Furthest ${fmtMiles(totalMiles)}.` : ''}</p>
             </section>

@@ -54,3 +54,13 @@ export function timeAgo(ts: string | null | undefined) {
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`
   return `${Math.floor(s / 86400)} d ago`
 }
+
+/** Start of a local day (e.g. London midnight) as a UTC timestamp, for filtering timestamps by day. */
+export function startOfDayUtc(day: string, tz = 'Europe/London') {
+  const guess = new Date(`${day}T00:00:00Z`)
+  const p = partsIn(tz, guess)
+  const local = Date.UTC(p.y, p.m - 1, p.d, p.hh, p.mm)
+  return new Date(guess.getTime() - (local - guess.getTime())).toISOString()
+}
+/** Local calendar day of a timestamp. */
+export const dayOf = (ts: string, tz = 'Europe/London') => todayIn(tz, new Date(ts))

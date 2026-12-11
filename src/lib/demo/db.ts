@@ -1,6 +1,6 @@
 import 'server-only'
 import { randomUUID } from 'node:crypto'
-import { DEMO_USER_ID } from './flag'
+import { DEMO_AS_COOKIE, DEMO_USER_ID } from './flag'
 import { seedDemo } from './seed'
 
 /**
@@ -30,6 +30,10 @@ const REL: Record<string, Record<string, { table: string; local: string; foreign
   customers: { customer_addresses: { table: 'customer_addresses', local: 'id', foreign: 'customer_id', many: true } },
   customer_addresses: { customers: { table: 'customers', local: 'customer_id', foreign: 'id', many: false } },
   memberships: { organizations: { table: 'organizations', local: 'org_id', foreign: 'id', many: false } },
+  payments: {
+    orders: { table: 'orders', local: 'order_id', foreign: 'id', many: false },
+    customers: { table: 'customers', local: 'customer_id', foreign: 'id', many: false },
+  },
 }
 
 const now = () => new Date().toISOString()
@@ -37,18 +41,22 @@ const DEFAULTS: Record<string, () => Row> = {
   customers: () => ({ id: randomUUID(), customer_no: '', type: 'domestic', first_name: '', last_name: '', company_name: '', email: null, phone: '', phone_normalized: '', is_trade_account: false, delivery_instructions: '', internal_notes: '', source: 'manual', woo_customer_id: null, created_at: now(), updated_at: now() }),
   customer_addresses: () => ({ id: randomUUID(), label: 'Home', line2: '', town: '', county: '', lat: null, lng: null, access_notes: '', is_default: false, created_at: now() }),
   products: () => ({ id: randomUUID(), sku: '', cost_pence: 0, stock_qty: null, low_stock_at: 5, size_kg: null, is_cylinder: true, cylinder_charge_pence: 0, vat_rate: 5, woo_product_id: null, woo_variation_ids: [], image_url: null, description: '', active: true, sort_order: 0, created_at: now(), updated_at: now() }),
-  orders: () => ({ id: randomUUID(), order_no: '', address_id: null, delivery_address: {}, source: 'manual', woo_order_id: null, woo_order_number: null, status: 'received', payment_plan: 'driver_collects', payment_status: 'unpaid', delivery_date: null, delivery_notes: '', payment_method: '', payment_method_title: '', paid_at: null, delivery_slot: '', delivered_at: null, signed_name: '', signature_data: null, subtotal_pence: 0, vat_pence: 0, total_pence: 0, has_unmapped_items: false, created_by: null, created_at: now(), updated_at: now() }),
+  orders: () => ({ id: randomUUID(), order_no: '', address_id: null, delivery_address: {}, source: 'manual', woo_order_id: null, woo_order_number: null, status: 'received', payment_plan: 'driver_collects', payment_status: 'unpaid', delivery_date: null, delivery_notes: '', payment_method: '', payment_method_title: '', paid_at: null, delivery_slot: '', delivered_at: null, signed_name: '', signature_data: null, driver_id: null, paid_pence: 0, subtotal_pence: 0, vat_pence: 0, total_pence: 0, has_unmapped_items: false, created_by: null, created_at: now(), updated_at: now() }),
   order_items: () => ({ id: randomUUID(), product_id: null, cylinder_option: null, cylinder_charge_pence: 0, vat_rate: 5, woo_line_id: null }),
   order_events: () => ({ from_status: null, to_status: null, note: '', actor_id: null, created_at: now() }),
   woo_sync_events: () => ({ delivery_id: null, woo_id: null, status: 'pending', error: null, attempts: 0, received_at: now(), processed_at: null }),
   notifications: () => ({ body: '', link: '', read_at: null, created_at: now() }),
-  expenses: () => ({ id: randomUUID(), description: '', created_by: null, created_at: now() }),
+  expenses: () => ({ id: randomUUID(), description: '', vat_pence: 0, created_by: null, created_at: now() }),
+  payments: () => ({ id: randomUUID(), customer_id: null, order_id: null, method: 'other', received_at: now(), driver_id: null, note: '', created_by: null, created_at: now() }),
+  cash_handovers: () => ({ id: randomUUID(), expected_pence: 0, counted_pence: 0, note: '', received_by: null, created_at: now() }),
+  memberships: () => ({ email: '', phone: '', active: true, created_at: now() }),
 }
 const IDENTITY = new Set(['order_events', 'woo_sync_events', 'notifications'])
 const UNIQUE: Record<string, string[][]> = {
   orders: [['org_id', 'woo_order_id']],
   customers: [['org_id', 'woo_customer_id']],
   woo_sync_events: [['org_id', 'delivery_id']],
+  cash_handovers: [['org_id', 'driver_id', 'day']],
 }
 
 export function customerSearch(c: Row) {
@@ -56,7 +64,15 @@ export function customerSearch(c: Row) {
 }
 
 /** Database triggers, replayed in JS. */
+/** Mirrors private.order_paid_ledger(): an order that becomes paid writes the missing amount to payments. */
+function paidLedger(s: Store, r: Row, wasPaid: boolean) {
+  if (r.payment_status !== 'paid' || wasPaid || Number(r.paid_pence ?? 0) >= Number(r.total_pence)) return
+  const m = String(r.payment_method ?? '')
+  insertRows(s, 'payments', [{ org_id: r.org_id, customer_id: r.customer_id, order_id: r.id, amount_pence: Number(r.total_pence) - Number(r.paid_pence ?? 0), method: ['cash', 'card', 'bank_transfer', 'cheque'].includes(m) ? m : m ? 'online' : 'other', received_at: r.paid_at ?? now(), driver_id: m === 'cash' || m === 'card' ? r.driver_id ?? null : null }])
+  r.paid_pence = r.total_pence
+}
 function beforeInsert(s: Store, table: string, r: Row) {
+  if (table === 'orders') paidLedger(s, r, false)
   const org = s.tables.organizations.find((o) => o.id === r.org_id)
   if (table === 'orders' && !r.order_no && org) { r.order_no = `${org.order_prefix}-${org.next_order_no}`; org.next_order_no = Number(org.next_order_no) + 1 }
   if (table === 'customers' && !r.customer_no && org) { r.customer_no = `${org.order_prefix}-C-${String(org.next_customer_no).padStart(5, '0')}`; org.next_customer_no = Number(org.next_customer_no) + 1 }
@@ -187,6 +203,7 @@ class Query implements PromiseLike<Result> {
   lt(c: string, v: unknown) { this.preds.push((r) => cmp(get(r, c), v) < 0); return this }
   lte(c: string, v: unknown) { this.preds.push((r) => cmp(get(r, c), v) <= 0); return this }
   ilike(c: string, v: string) { this.preds.push((r) => like(get(r, c), v)); return this }
+  not(c: string, op: string, v: unknown) { this.preds.push((r) => (op === 'is' ? !(v === null ? get(r, c) == null : get(r, c) === v) : op === 'eq' ? !eq(get(r, c), v) : true)); return this }
   or(expr: string) { this.preds.push(parseOr(expr)); return this }
   order(col: string, o: { ascending?: boolean; nullsFirst?: boolean } = {}) { this.orders.push({ col, asc: o.ascending ?? true, nullsFirst: o.nullsFirst ?? !(o.ascending ?? true) }); return this }
   limit(n: number) { this.lim = n; return this }
@@ -215,7 +232,9 @@ class Query implements PromiseLike<Result> {
     } else if (this.mode === 'update') {
       rows = this.match()
       for (const r of rows) {
+        const wasPaid = r.payment_status === 'paid'
         Object.assign(r, this.patch)
+        if (this.table === 'orders' && 'payment_status' in this.patch) paidLedger(s, r, wasPaid)
         if ('updated_at' in r) r.updated_at = now()
         if (this.table === 'customers') r.search = customerSearch(r)
       }
@@ -224,6 +243,7 @@ class Query implements PromiseLike<Result> {
       s.tables[this.table] = this.rows().filter((r) => !rows.includes(r))
       // on delete set null
       if (this.table === 'customer_addresses') s.tables.orders.forEach((o) => { if (rows.some((r) => r.id === o.address_id)) o.address_id = null })
+      if (this.table === 'orders') s.tables.payments = (s.tables.payments ?? []).filter((p) => !rows.some((r) => r.id === p.order_id)) // on delete cascade
     } else {
       rows = this.match()
     }
@@ -276,7 +296,21 @@ export function createDemoClient() {
   return {
     from: (table: string) => new Query(s, table),
     auth: {
-      getClaims: async () => ({ data: { claims: { sub: DEMO_USER_ID, email: 'demo@hertsgas.local' } }, error: null }),
+      getClaims: async () => {
+        // Demo: "view as" another team member (set from the Drivers page)
+        const { cookies } = await import('next/headers')
+        const as = (await cookies()).get(DEMO_AS_COOKIE)?.value
+        const m = as ? s.tables.memberships.find((x) => x.user_id === as) : null
+        return { data: { claims: { sub: m ? String(m.user_id) : DEMO_USER_ID, email: m ? String(m.email) : 'demo@hertsgas.local' } }, error: null }
+      },
+      admin: {
+        createUser: async ({ email }: { email: string }) => {
+          if (s.tables.memberships.some((m) => String(m.email).toLowerCase() === email.toLowerCase())) return { data: { user: null }, error: { message: 'A user with this email address has already been registered' } }
+          return { data: { user: { id: randomUUID(), email } }, error: null }
+        },
+        updateUserById: async (id: string) => ({ data: { user: { id } }, error: null }),
+        deleteUser: async () => ({ data: {}, error: null }),
+      },
       signInWithPassword: async () => ({ data: {}, error: null }),
       signOut: async () => ({ error: null }),
     },

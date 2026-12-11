@@ -15,7 +15,7 @@ const MAIN: Item[] = [
   { href: '/products', label: 'Products', icon: 'products' },
 ]
 const LATER: { group: string; items: Item[] }[] = [
-  { group: 'Deliveries', items: [{ href: '/deliveries', label: 'Delivery run', icon: 'planning' }, { href: '/drivers', label: 'Drivers', icon: 'drivers', soon: true }] },
+  { group: 'Deliveries', items: [{ href: '/deliveries', label: 'Delivery run', icon: 'planning' }, { href: '/drivers', label: 'Drivers', icon: 'drivers' }] },
 ]
 const isManager = (role: string) => role === 'owner' || role === 'admin'
 
@@ -46,7 +46,7 @@ export function Sidebar({ orgName, userName, role, newOrders, signOut, demo, bel
       ))}
       <div className="cap font-semibold uppercase tracking-wider px-2.5 pt-[18px] pb-1.5">Money</div>
       {isManager(role) ? link({ href: '/reports', label: 'Reports', icon: 'report' }) : null}
-      {link({ href: '/finance', label: 'Finance', icon: 'finance', soon: true })}
+      {isManager(role) ? link({ href: '/finance', label: 'Finance', icon: 'finance' }) : null}
       <div className="mt-auto flex flex-col gap-2 pt-4">
         <SettingsMenu orgName={orgName} userName={userName} role={role} signOut={signOut} demo={demo}>
           {(open) => <button type="button" onClick={open} className="nl w-full" aria-current={path.startsWith('/settings') ? 'page' : undefined}><Icon name="settings" /><span>Settings</span></button>}
@@ -105,6 +105,8 @@ export function TabBar({ newOrders = 0 }: { newOrders?: number }) {
 type Tile = { href: string; label: string; sub: string; icon: IconName; tint: string; manager?: boolean }
 const TILES: Tile[] = [
   { href: '/reports', label: 'Reports', sub: 'Profit & loss', icon: 'report', tint: '#C2410C', manager: true },
+  { href: '/finance', label: 'Finance', sub: 'Payments, cash, VAT', icon: 'finance', tint: '#B54708', manager: true },
+  { href: '/drivers', label: 'Drivers', sub: 'Team and logins', icon: 'drivers', tint: '#1849A9' },
   { href: '/settings/business', label: 'Business', sub: 'Invoice details', icon: 'file', tint: '#0E7490', manager: true },
   { href: '/settings/woocommerce', label: 'Website', sub: 'Order sync', icon: 'globe', tint: '#6941C6', manager: true },
   { href: '/products', label: 'Products', sub: 'Prices & stock', icon: 'products', tint: '#067647' },
@@ -138,9 +140,6 @@ export function SettingsMenu({ orgName, userName, role, signOut, demo, children 
           ))}
         </div>
 
-        <div className="mt-3 rounded-2xl border border-dashed border-[#E5E5E5] px-3 py-2.5 flex items-center gap-3 text-sm text-[#737373]">
-          <Icon name="drivers" size={18} /><span className="flex-1">Drivers and Finance</span><span className="src" style={{ background: '#F4F4F5', color: '#737373' }}>NEXT</span>
-        </div>
 
         <form action={signOut} className="mt-3">
           <button className="btn2 w-full !text-[#B42318]"><Icon name="logout" size={18} />Sign out</button>
