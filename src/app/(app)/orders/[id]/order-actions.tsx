@@ -24,17 +24,27 @@ function SignaturePad({ onChange }: { onChange: (dataUrl: string) => void }) {
 
   useEffect(() => {
     const c = ref.current!
+    // Resizing a canvas wipes it. On phones the keyboard opening (typing "Received by") or rotating
+    // fires a resize, so keep what was drawn: copy it, resize, draw it back scaled.
     const fit = () => {
       const r = c.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 3)
-      c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr)
+      const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr)
+      if (!w || !h || (w === c.width && h === c.height)) return
+      let keep: HTMLCanvasElement | null = null
+      if (c.width && c.height) {
+        keep = document.createElement('canvas'); keep.width = c.width; keep.height = c.height
+        keep.getContext('2d')!.drawImage(c, 0, 0)
+      }
+      c.width = w; c.height = h
       const ctx = c.getContext('2d')!
+      if (keep) ctx.drawImage(keep, 0, 0, w, h)
       ctx.scale(dpr, dpr); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#111827'
     }
     fit()
-    const ro = new ResizeObserver(() => { fit(); setHasInk(false); onChange('') })
+    const ro = new ResizeObserver(fit)
     ro.observe(c)
     return () => ro.disconnect()
-  }, [onChange])
+  }, [])
 
   const pos = (e: PointerEvent | React.PointerEvent) => { const r = ref.current!.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top } }
   const exportPng = () => {
