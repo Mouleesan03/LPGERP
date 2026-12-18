@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import { Logo } from '@/components/ui/icon'
 import { LoginForm } from './login-form'
+import { DEMO_LOGINS, demoPassword, isDemo } from '@/lib/demo/flag'
 
 export const metadata: Metadata = { title: 'Sign in' }
 
@@ -17,7 +18,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         <h1 className="h1 !text-2xl !leading-8">Sign in</h1>
         <p className="sub mb-6">Orders, deliveries and collections in one place.</p>
         {error && MESSAGES[error] ? <p className="mb-4 rounded-xl bg-[#FFFAEB] text-[#B54708] text-sm px-3 py-2.5">{MESSAGES[error]}</p> : null}
-        <LoginForm next={next} />
+        <LoginForm next={next} demo={isDemo() ? { logins: DEMO_LOGINS, password: demoPassword() } : undefined} />
       </div>
     </main>
   )

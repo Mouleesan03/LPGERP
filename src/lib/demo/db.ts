@@ -1,6 +1,6 @@
 import 'server-only'
 import { randomUUID } from 'node:crypto'
-import { DEMO_AS_COOKIE, DEMO_USER_ID } from './flag'
+import { DEMO_AS_COOKIE, demoPassword } from './flag'
 import { seedDemo } from './seed'
 
 /**
@@ -41,7 +41,7 @@ const DEFAULTS: Record<string, () => Row> = {
   customers: () => ({ id: randomUUID(), customer_no: '', type: 'domestic', first_name: '', last_name: '', company_name: '', email: null, phone: '', phone_normalized: '', is_trade_account: false, delivery_instructions: '', internal_notes: '', source: 'manual', woo_customer_id: null, created_at: now(), updated_at: now() }),
   customer_addresses: () => ({ id: randomUUID(), label: 'Home', line2: '', town: '', county: '', lat: null, lng: null, access_notes: '', is_default: false, created_at: now() }),
   products: () => ({ id: randomUUID(), sku: '', cost_pence: 0, stock_qty: null, low_stock_at: 5, size_kg: null, is_cylinder: true, cylinder_charge_pence: 0, vat_rate: 5, woo_product_id: null, woo_variation_ids: [], image_url: null, description: '', active: true, sort_order: 0, created_at: now(), updated_at: now() }),
-  orders: () => ({ id: randomUUID(), order_no: '', address_id: null, delivery_address: {}, source: 'manual', woo_order_id: null, woo_order_number: null, status: 'received', payment_plan: 'driver_collects', payment_status: 'unpaid', delivery_date: null, delivery_notes: '', payment_method: '', payment_method_title: '', paid_at: null, delivery_slot: '', delivered_at: null, signed_name: '', signature_data: null, driver_id: null, paid_pence: 0, subtotal_pence: 0, vat_pence: 0, total_pence: 0, has_unmapped_items: false, created_by: null, created_at: now(), updated_at: now() }),
+  orders: () => ({ id: randomUUID(), order_no: '', address_id: null, delivery_address: {}, source: 'manual', woo_order_id: null, woo_order_number: null, status: 'received', payment_plan: 'driver_collects', payment_status: 'unpaid', delivery_date: null, delivery_notes: '', payment_method: '', payment_method_title: '', paid_at: null, delivery_slot: '', delivered_at: null, signed_name: '', signature_data: null, driver_id: null, empties_back: null, failed_reason: '', completed_by: null, paid_pence: 0, subtotal_pence: 0, vat_pence: 0, total_pence: 0, has_unmapped_items: false, created_by: null, created_at: now(), updated_at: now() }),
   order_items: () => ({ id: randomUUID(), product_id: null, cylinder_option: null, cylinder_charge_pence: 0, vat_rate: 5, woo_line_id: null }),
   order_events: () => ({ from_status: null, to_status: null, note: '', actor_id: null, created_at: now() }),
   woo_sync_events: () => ({ delivery_id: null, woo_id: null, status: 'pending', error: null, attempts: 0, received_at: now(), processed_at: null }),
@@ -240,10 +240,11 @@ class Query implements PromiseLike<Result> {
       }
     } else if (this.mode === 'delete') {
       rows = this.match()
+      // payments.order_id is "on delete restrict": an order with money against it cannot be deleted
+      if (this.table === 'orders' && (s.tables.payments ?? []).some((p) => rows.some((r) => r.id === p.order_id))) return { data: null, error: { code: '23503', message: 'update or delete on table "orders" violates foreign key constraint "payments_order_id_fkey"' } }
       s.tables[this.table] = this.rows().filter((r) => !rows.includes(r))
       // on delete set null
       if (this.table === 'customer_addresses') s.tables.orders.forEach((o) => { if (rows.some((r) => r.id === o.address_id)) o.address_id = null })
-      if (this.table === 'orders') s.tables.payments = (s.tables.payments ?? []).filter((p) => !rows.some((r) => r.id === p.order_id)) // on delete cascade
     } else {
       rows = this.match()
     }
@@ -297,11 +298,12 @@ export function createDemoClient() {
     from: (table: string) => new Query(s, table),
     auth: {
       getClaims: async () => {
-        // Demo: "view as" another team member (set from the Drivers page)
+        // Demo session: the cookie holds the signed-in member's user id (demo sign-in or "View as")
         const { cookies } = await import('next/headers')
         const as = (await cookies()).get(DEMO_AS_COOKIE)?.value
-        const m = as ? s.tables.memberships.find((x) => x.user_id === as) : null
-        return { data: { claims: { sub: m ? String(m.user_id) : DEMO_USER_ID, email: m ? String(m.email) : 'demo@hertsgas.local' } }, error: null }
+        const m = as ? s.tables.memberships.find((x) => x.user_id === as && x.active) : null
+        if (!m) return { data: { claims: null }, error: null }
+        return { data: { claims: { sub: String(m.user_id), email: String(m.email) } }, error: null }
       },
       admin: {
         createUser: async ({ email }: { email: string }) => {
@@ -311,8 +313,18 @@ export function createDemoClient() {
         updateUserById: async (id: string) => ({ data: { user: { id } }, error: null }),
         deleteUser: async () => ({ data: {}, error: null }),
       },
-      signInWithPassword: async () => ({ data: {}, error: null }),
-      signOut: async () => ({ error: null }),
+      signInWithPassword: async ({ email, password }: { email: string; password: string }) => {
+        const m = s.tables.memberships.find((x) => String(x.email).toLowerCase() === email.trim().toLowerCase() && x.active)
+        if (!m || password !== demoPassword()) return { data: {}, error: { message: 'Invalid login credentials' } }
+        const { cookies } = await import('next/headers')
+        ;(await cookies()).set(DEMO_AS_COOKIE, String(m.user_id), { path: '/', httpOnly: true, sameSite: 'lax', maxAge: 60 * 60 * 24 * 30 })
+        return { data: {}, error: null }
+      },
+      signOut: async () => {
+        const { cookies } = await import('next/headers')
+        ;(await cookies()).delete(DEMO_AS_COOKIE)
+        return { error: null }
+      },
     },
     removeChannel: async () => undefined,
   }

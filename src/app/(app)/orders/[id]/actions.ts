@@ -11,6 +11,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { MANUAL_METHODS, PAYMENT_METHODS } from '@/lib/payments'
 import { vatFromGross } from '@/lib/money'
 import { assignOrders } from '@/lib/assign'
+import { deliveryInput, failInput, recordDelivered, recordFailed, type DeliveryState } from '@/lib/delivery-complete'
 
 
 
@@ -55,47 +56,30 @@ export async function markPaid(form: FormData) {
   revalidatePath(`/orders/${id}`)
 }
 
-const deliverySchema = z.object({
-  id: z.uuid(),
-  signed_name: z.string().trim().max(120).default(''),
-  // small PNG from the signature pad (~10–40 KB)
-  signature: z.string().max(280000).regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/).or(z.literal('')).default(''),
-  not_present: z.boolean(),
-  note: z.string().trim().max(300).default(''),
-  collected: z.enum(['', ...MANUAL_METHODS]).default(''),
-})
+export type { DeliveryState } from '@/lib/delivery-complete'
 
-export type DeliveryState = { ok?: boolean; error?: string } | undefined
+const actorOf = (m: Awaited<ReturnType<typeof requireStaff>>) => ({ orgId: m.org.id, settings: m.org.settings, userId: m.userId })
 
-/** Confirms the drop. A signature is optional; payment collected is recorded. */
+/** Confirms the drop. A signature is optional; payment collected and empties back are recorded. */
 export async function confirmDelivery(_prev: DeliveryState, form: FormData): Promise<DeliveryState> {
   const member = await requireStaff()
-  const p = deliverySchema.safeParse({
-    id: form.get('id'), signed_name: form.get('signed_name') ?? '', signature: form.get('signature') ?? '',
-    not_present: form.get('not_present') === 'on', note: form.get('note') ?? '', collected: form.get('collected') ?? '',
-  })
+  const p = deliveryInput(form)
   if (!p.success) return { error: 'Signature could not be saved. Clear it and sign again.' }
-  const d = p.data
-  const signed = !d.not_present && !!d.signature
-  const supabase = await createClient()
-  const { data: cur } = await supabase.from('orders').select('status, payment_status').eq('org_id', member.org.id).eq('id', d.id).single()
-  if (!cur) return { error: 'Order not found.' }
-  if (cur.status === 'cancelled') return { error: 'This order is cancelled.' }
-  const now = new Date().toISOString()
-  const patch: Record<string, unknown> = {
-    status: 'delivered', delivered_at: now,
-    signed_name: d.not_present ? '' : d.signed_name, signature_data: signed ? d.signature : null,
-  }
-  if (d.collected && cur.payment_status !== 'paid') Object.assign(patch, { payment_status: 'paid', payment_method: d.collected, payment_method_title: PAYMENT_METHODS[d.collected], paid_at: now })
-  const { error } = await supabase.from('orders').update(patch).eq('org_id', member.org.id).eq('id', d.id)
-  if (error) return { error: 'Could not save. Check your signal and try again.' }
-  const note = [d.not_present ? 'Customer not in' : signed ? `Signed by ${d.signed_name || 'customer'}` : d.signed_name ? `Received by ${d.signed_name}` : 'Delivered', d.note].filter(Boolean).join(': ')
-  await supabase.from('order_events').insert({ org_id: member.org.id, order_id: d.id, type: 'status', from_status: cur.status, to_status: 'delivered', note, actor_id: member.userId })
-  if (patch.payment_status) await supabase.from('order_events').insert({ org_id: member.org.id, order_id: d.id, type: 'payment', note: `Collected on delivery: ${PAYMENT_METHODS[d.collected]}`, actor_id: member.userId })
-  syncOrderToWebsite(member.org.id, member.org.settings, d.id, { delivered: true })
-  revalidatePath(`/orders/${d.id}`)
+  const r = await recordDelivered(await createClient(), actorOf(member), p.data)
+  revalidatePath(`/orders/${p.data.id}`)
   revalidatePath('/', 'layout')
-  return { ok: true }
+  return r
+}
+
+/** Delivery failed, with the reason (office side). */
+export async function failDelivery(_prev: DeliveryState, form: FormData): Promise<DeliveryState> {
+  const member = await requireStaff()
+  const p = failInput(form)
+  if (!p.success) return { error: 'Choose a reason.' }
+  const r = await recordFailed(await createClient(), actorOf(member), p.data)
+  revalidatePath(`/orders/${p.data.id}`)
+  revalidatePath('/', 'layout')
+  return r
 }
 
 export async function updateOrderDetails(form: FormData) {
@@ -163,6 +147,9 @@ export async function deleteOrder(form: FormData) {
   if (!id.success) return
   // Row security has no delete rule for these tables, so use the server key after the owner/admin check, always scoped to this business.
   const supabase = createAdminClient()
+  // Money recorded against an order is never deleted: cancel the order instead.
+  const { count: paid } = await supabase.from('payments').select('id', { count: 'exact', head: true }).eq('org_id', member.org.id).eq('order_id', id.data)
+  if (paid) redirect(`/orders/${id.data}?error=has-payments`)
   const { data: items } = await supabase.from('order_items').select('product_id').eq('org_id', member.org.id).eq('order_id', id.data)
   await supabase.from('notifications').delete().eq('org_id', member.org.id).eq('link', `/orders/${id.data}`)
   const { error } = await supabase.from('orders').delete().eq('org_id', member.org.id).eq('id', id.data)

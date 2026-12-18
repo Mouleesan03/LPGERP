@@ -1,10 +1,15 @@
 'use client'
 import { useActionState, useEffect, useRef, useState, useSyncExternalStore, useTransition } from 'react'
+import { useRouter } from 'next/navigation'
 import { waNumber } from '@/lib/phone'
 import { Icon } from '@/components/ui/icon'
 import { Modal } from '@/components/ui/modal'
 import { MANUAL_METHODS, PAYMENT_METHODS } from '@/lib/payments'
-import { confirmDelivery, markPaid, type DeliveryState } from './actions'
+import { confirmDelivery, failDelivery, markPaid, type DeliveryState } from './actions'
+import { driverDelivered, driverFailed } from '@/app/driver/actions'
+
+// Same list as lib/delivery-complete.ts (server checks the value)
+const FAIL_REASONS: [string, string][] = [['not_home', 'Customer not home'], ['no_access', 'No access / gate locked'], ['unsafe', 'Unsafe to leave'], ['dog', 'Dog / safety problem'], ['refused', 'Customer refused'], ['wrong_address', 'Wrong address'], ['out_of_stock', 'Ran out of stock on van'], ['other', 'Other']]
 
 const gbp = (p: number) => new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }).format(p / 100)
 
@@ -80,35 +85,40 @@ function SignaturePad({ onChange }: { onChange: (dataUrl: string) => void }) {
 
 // ───────────────────────── Confirm delivery ─────────────────────────
 
-export function DeliverButton({ id, orderNo, customer, signer, address, items, total, collect, secondary = false, label = 'Mark delivered', icon = 'pen', className = '' }: {
-  id: string; orderNo: string; customer: string; signer: string; address: string; items: string[]; total: number; collect: boolean; secondary?: boolean; label?: string; icon?: 'pen' | 'check'; className?: string
+export function DeliverButton({ id, orderNo, customer, signer, address, items, total, collect, empties = 0, as = 'office', secondary = false, label = 'Mark delivered', icon = 'pen', className = '' }: {
+  id: string; orderNo: string; customer: string; signer: string; address: string; items: string[]; total: number; collect: boolean; empties?: number; as?: 'office' | 'driver'; secondary?: boolean; label?: string; icon?: 'pen' | 'check'; className?: string
 }) {
   const [open, setOpen] = useState(false)
   const [sig, setSig] = useState('')
   const [notPresent, setNotPresent] = useState(false)
   const [name, setName] = useState(signer)
   const [collected, setCollected] = useState<string>('')
+  const [back, setBack] = useState(empties)
   const [state, action, pending] = useActionState<DeliveryState, FormData>(async (prev, fd) => {
-    const r = await confirmDelivery(prev, fd)
+    const r = await (as === 'driver' ? driverDelivered : confirmDelivery)(prev, fd)
     if (r?.ok) setOpen(false)
     return r
   }, undefined)
   const [signing, setSigning] = useState(false)
+  const router = useRouter()
+  // After an error (e.g. the job was moved to another driver) closing the popup reloads the list
+  const close = () => { setOpen(false); if (state?.error) router.refresh() }
   const missing = collect && !collected ? 'Choose payment' : ''
 
   return (
     <>
       <button type="button" className={`${secondary ? 'btn2' : 'btn'} w-full ${className}`} onClick={() => setOpen(true)}><Icon name={icon} size={18} />{label}</button>
-      <Modal open={open} onClose={() => !pending && setOpen(false)} size="md" title="Confirm delivery" subtitle={`${orderNo} · ${customer}`}
+      <Modal open={open} onClose={() => !pending && close()} size="md" title="Confirm delivery" subtitle={`${orderNo} · ${customer}`}
         footer={<>
           {state?.error ? <span role="alert" className="text-sm text-[#B42318] w-full md:flex-1">{state.error}</span> : missing ? <span className="cap w-full md:flex-1">{missing}</span> : <span className="hidden md:block md:flex-1" />}
-          <button type="button" className="btn2 flex-1 md:flex-none" onClick={() => setOpen(false)} disabled={pending}>Cancel</button>
+          <button type="button" className="btn2 flex-1 md:flex-none" onClick={close} disabled={pending}>Cancel</button>
           <button form={`deliver-${id}`} className="btn flex-1 md:flex-none md:min-w-[170px]" disabled={pending || !!missing}><Icon name="check" size={18} />{pending ? 'Saving…' : 'Confirm delivery'}</button>
         </>}>
         <form id={`deliver-${id}`} action={action} className="flex flex-col gap-4">
           <input type="hidden" name="id" value={id} />
           <input type="hidden" name="signature" value={notPresent || !signing ? '' : sig} />
           <input type="hidden" name="collected" value={collected === 'none' ? '' : collected} />
+          {empties ? <input type="hidden" name="empties" value={notPresent ? 0 : back} /> : null}
 
           <div className="rounded-2xl bg-[#FAFAFA] border border-[#F1F1F2] p-3.5 text-sm">
             <div className="flex items-start gap-2.5"><Icon name="pin" size={17} className="text-[#737373] mt-0.5 flex-none" /><span>{address}</span></div>
@@ -122,6 +132,17 @@ export function DeliverButton({ id, orderNo, customer, signer, address, items, t
                 {[['cash', 'Cash'], ['card', 'Card'], ['none', 'Not paid']].map(([v, l]) => <button key={v} type="button" role="radio" aria-checked={collected === v} onClick={() => setCollected(v)}>{l}</button>)}
               </div>
             </fieldset>
+          ) : null}
+
+          {empties && !notPresent ? (
+            <div className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#FAFAFA] border border-[#F1F1F2]">
+              <span className="text-sm"><b className="font-semibold">Empties back</b><span className="block cap">{empties} expected (exchange)</span></span>
+              <span className="flex items-center gap-2">
+                <button type="button" className="btn2 ib !w-11 !h-11" aria-label="One less empty" onClick={() => setBack((n) => Math.max(0, n - 1))}><Icon name="minus" size={18} /></button>
+                <span className={`num w-8 text-center text-lg font-semibold ${back < empties ? 'text-[#B54708]' : ''}`} aria-live="polite">{back}</span>
+                <button type="button" className="btn2 ib !w-11 !h-11" aria-label="One more empty" onClick={() => setBack((n) => Math.min(200, n + 1))}><Icon name="plus" size={18} /></button>
+              </span>
+            </div>
           ) : null}
 
           {/* Signature is optional: only when the customer wants to sign. */}
@@ -141,6 +162,45 @@ export function DeliverButton({ id, orderNo, customer, signer, address, items, t
             <span className="text-sm font-semibold">Customer not in</span>
             <input type="checkbox" name="not_present" checked={notPresent} onChange={(e) => setNotPresent(e.target.checked)} className="w-5 h-5 accent-[#C2410C]" />
           </label>
+        </form>
+      </Modal>
+    </>
+  )
+}
+
+// ───────────────────────── Delivery failed (reason) ─────────────────────────
+
+export function FailButton({ id, orderNo, customer, as = 'office', className = '', label = 'Failed' }: { id: string; orderNo: string; customer: string; as?: 'office' | 'driver'; className?: string; label?: string }) {
+  const [open, setOpen] = useState(false)
+  const [reason, setReason] = useState('')
+  const [state, action, pending] = useActionState<DeliveryState, FormData>(async (prev, fd) => {
+    const r = await (as === 'driver' ? driverFailed : failDelivery)(prev, fd)
+    if (r?.ok) setOpen(false)
+    return r
+  }, undefined)
+  const router = useRouter()
+  // After an error (e.g. the job was moved to another driver) closing the popup reloads the list
+  const close = () => { setOpen(false); if (state?.error) router.refresh() }
+  return (
+    <>
+      <button type="button" className={className} onClick={() => setOpen(true)} aria-label="Delivery failed"><Icon name="alert" size={18} />{label}</button>
+      <Modal open={open} onClose={() => !pending && close()} size="sm" title="Could not deliver" subtitle={`${orderNo} · ${customer}`}
+        footer={<>
+          {state?.error ? <span role="alert" className="text-sm text-[#B42318] w-full">{state.error}</span> : null}
+          <button type="button" className="btn2 flex-1" onClick={close} disabled={pending}>Back</button>
+          <button form={`fail-${id}`} className="btn flex-1 !bg-none !bg-[#B42318]" disabled={pending || !reason}>{pending ? 'Saving…' : 'Save as failed'}</button>
+        </>}>
+        <form id={`fail-${id}`} action={action} className="flex flex-col gap-4">
+          <input type="hidden" name="id" value={id} />
+          <input type="hidden" name="reason" value={reason} />
+          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Reason">
+            {FAIL_REASONS.map(([v, l]) => (
+              <button key={v} type="button" role="radio" aria-checked={reason === v} onClick={() => setReason(v)}
+                className={`min-h-12 px-2 rounded-2xl border text-[13px] font-semibold ${reason === v ? 'border-[#B42318] bg-[#FEF3F2] text-[#B42318] ring-2 ring-[#B42318]/15' : 'border-[#E5E5E5] bg-white'}`}>{l}</button>
+            ))}
+          </div>
+          <label><span className="lbl">Note (optional)</span><input className="inp" name="note" maxLength={300} placeholder="e.g. Called twice, no answer" /></label>
+          <p className="cap m-0">The office sees this and can rebook the delivery.</p>
         </form>
       </Modal>
     </>

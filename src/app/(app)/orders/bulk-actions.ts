@@ -69,8 +69,12 @@ async function deleteOrders(member: Awaited<ReturnType<typeof requireStaff>>, id
   // Row security has no delete rule, so use the server key after the role check, always scoped to this business.
   const db = createAdminClient()
   const { data: rows } = await db.from('orders').select('id, woo_order_id, order_items ( product_id )').eq('org_id', org).in('id', ids)
-  const list = (rows ?? []) as { id: string; woo_order_id: number | null; order_items: { product_id: string | null }[] }[]
-  if (!list.length) return { ok: false, message: 'Nothing to delete.' }
+  const all = (rows ?? []) as { id: string; woo_order_id: number | null; order_items: { product_id: string | null }[] }[]
+  // Money recorded against an order is never deleted: those orders are skipped (cancel them instead).
+  const { data: paidRows } = await db.from('payments').select('order_id').eq('org_id', org).in('order_id', all.map((o) => o.id))
+  const paid = new Set((paidRows ?? []).map((p: { order_id: string }) => p.order_id))
+  const list = all.filter((o) => !paid.has(o.id))
+  if (!list.length) return { ok: false, message: paid.size ? 'These orders have payments recorded, so they cannot be deleted. Cancel them instead.' : 'Nothing to delete.' }
   const productIds = [...new Set(list.flatMap((o) => o.order_items.map((i) => i.product_id)).filter(Boolean) as string[])]
   const wooIds = list.map((o) => o.woo_order_id).filter((x): x is number => x != null)
   await db.from('notifications').delete().eq('org_id', org).in('link', list.map((o) => `/orders/${o.id}`))
@@ -83,5 +87,5 @@ async function deleteOrders(member: Awaited<ReturnType<typeof requireStaff>>, id
   } else if (wooIds.length) webNote = ` ${wooIds.length} website order${wooIds.length === 1 ? ' is' : 's are'} still on the website.`
   if (writeBackOn(member.org.settings) && productIds.length) after(() => pushProducts(org, productIds).then(() => undefined))
   revalidatePath('/', 'layout')
-  return { ok: true, message: `${list.length} order${list.length === 1 ? '' : 's'} deleted.${webNote}` }
+  return { ok: true, message: `${list.length} order${list.length === 1 ? '' : 's'} deleted.${webNote}${paid.size ? ` ${paid.size} kept: payments recorded (cancel instead).` : ''}` }
 }

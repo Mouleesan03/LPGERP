@@ -27,9 +27,11 @@ type Stop = {
   order_items: { description: string; quantity: number; cylinder_option: string | null; product_id: string | null }[]
   address_id: string | null; customer_addresses: { lat: number | null; lng: number | null } | null
   driver_id: string | null
+  failed_reason: string | null; empties_back: number | null; delivered_at: string | null; completed_by: string | null; signed_name: string | null
 }
-const SELECT = 'id, order_no, status, driver_id, delivery_date, delivery_slot, delivery_notes, payment_plan, payment_status, total_pence, delivery_address, customers ( first_name, last_name, company_name, phone ), order_items ( description, quantity, cylinder_option, product_id ), address_id, customer_addresses ( lat, lng )'
+const SELECT = 'id, order_no, status, driver_id, failed_reason, empties_back, delivered_at, completed_by, signed_name, delivery_date, delivery_slot, delivery_notes, payment_plan, payment_status, total_pence, delivery_address, customers ( first_name, last_name, company_name, phone ), order_items ( description, quantity, cylinder_option, product_id ), address_id, customer_addresses ( lat, lng )'
 const OPEN = ['received', 'assigned', 'out_for_delivery']
+const backOf = (o: { order_items: { quantity: number; cylinder_option: string | null }[] }) => o.order_items.filter((i) => i.cylinder_option === 'exchange').reduce((n, i) => n + i.quantity, 0)
 
 /** Morning stops first, then afternoon, evening, any time. */
 const slotRank = (s: string) => (/morning|am\b/i.test(s) ? 0 : /afternoon|pm\b/i.test(s) ? 1 : /evening/i.test(s) ? 2 : 3)
@@ -144,7 +146,7 @@ export default async function DeliveriesPage({ searchParams }: { searchParams: P
                   <div className="flex gap-2 mt-3.5">
                     <div className="flex-1 min-w-0">
                       <DeliverButton id={o.id} orderNo={o.order_no} customer={name} signer={o.customers?.company_name ? '' : name} total={o.total_pence} items={items}
-                        address={[a.line1, a.line2, a.town, a.postcode].filter(Boolean).join(', ')} collect={collect} label="Delivered" icon="check" className="!h-12" />
+                        address={[a.line1, a.line2, a.town, a.postcode].filter(Boolean).join(', ')} collect={collect} empties={backOf(o)} label="Delivered" icon="check" className="!h-12" />
                     </div>
                     <a href={mapsLink(a)} target="_blank" rel="noopener noreferrer" aria-label={`Navigate to ${a.postcode ?? name}`} title="Navigate" className="btn2 ib !w-12 !h-12"><Icon name="pin" size={19} /></a>
                     <a href={phone ? `tel:${phone}` : undefined} aria-label={`Call ${name}`} title="Call" aria-disabled={!phone} className={`btn2 ib !w-12 !h-12 ${phone ? '' : 'opacity-40 pointer-events-none'}`}><Icon name="phone" size={19} /></a>
@@ -193,7 +195,19 @@ export default async function DeliveriesPage({ searchParams }: { searchParams: P
           <h2 className="h2 mb-3">Done</h2>
           <ul className="card divide-y divide-[#F2F2F2]">
             {done.map((o) => (
-              <li key={o.id}><Link href={`/orders/${o.id}`} className="flex items-center gap-3 px-4 py-3"><StatusPill status={o.status} /><span className="font-medium truncate flex-1">{customerName(o.customers)}</span><span className="cap">{o.delivery_address?.postcode}</span><Miles m={geo.get(o)?.miles} /><span className="num font-semibold">{formatPence(o.total_pence)}</span></Link></li>
+              <li key={o.id}><Link href={`/orders/${o.id}`} className="flex items-center gap-3 px-4 py-3"><StatusPill status={o.status} />
+                <span className="min-w-0 flex-1">
+                  <span className="font-medium truncate block">{customerName(o.customers)}</span>
+                  <span className="cap block truncate">{[
+                    o.driver_id ? driverName(o.driver_id) : '',
+                    o.status === 'failed' ? o.failed_reason : o.delivered_at ? new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit' }).format(new Date(o.delivered_at)) : '',
+                    o.completed_by && o.completed_by === o.driver_id ? 'by driver' : '',
+                    o.signed_name ? `signed: ${o.signed_name}` : '',
+                    o.empties_back != null && backOf(o) ? `${o.empties_back}/${backOf(o)} empties` : '',
+                  ].filter(Boolean).join(' · ')}</span>
+                </span>
+                {o.empties_back != null && o.empties_back < backOf(o) ? <span className="pill" style={{ background: '#FFFAEB', color: '#B54708' }}>Empties short</span> : null}
+                <span className="cap hidden sm:inline">{o.delivery_address?.postcode}</span><Miles m={geo.get(o)?.miles} /><span className="num font-semibold">{formatPence(o.total_pence)}</span></Link></li>
             ))}
           </ul>
         </section>

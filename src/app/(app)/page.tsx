@@ -1,7 +1,8 @@
 import Link from 'next/link'
 import { requireStaff } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
-import { todayIn, timeAgo } from '@/lib/dates'
+import { startOfDayUtc, todayIn, timeAgo } from '@/lib/dates'
+import { addDays } from '@/lib/reports'
 import { env } from '@/lib/env'
 import { statusMeta } from '@/lib/status'
 import { formatPence } from '@/lib/money'
@@ -30,15 +31,19 @@ export default async function TodayPage() {
   const today = todayIn(tz)
   const org = member.org.id
 
-  const [todays, waiting, web, failed, unmapped, failedSync, late] = await Promise.all([
+  const [todays, waiting, web, failed, unmapped, failedSync, late, recentDone] = await Promise.all([
     supabase.from('orders').select(ORDER_LIST_SELECT).eq('org_id', org).eq('delivery_date', today).neq('status', 'cancelled').order('created_at'),
     supabase.from('orders').select('id', { count: 'exact', head: true }).eq('org_id', org).eq('status', 'received'),
-    supabase.from('orders').select('id', { count: 'exact', head: true }).eq('org_id', org).eq('source', 'woocommerce').gte('created_at', `${today}T00:00:00`),
+    supabase.from('orders').select('id', { count: 'exact', head: true }).eq('org_id', org).eq('source', 'woocommerce').gte('created_at', startOfDayUtc(today, tz)),
     supabase.from('orders').select('id', { count: 'exact', head: true }).eq('org_id', org).eq('status', 'failed'),
     supabase.from('orders').select('id', { count: 'exact', head: true }).eq('org_id', org).eq('has_unmapped_items', true).in('status', ['received', 'assigned']),
     supabase.from('woo_sync_events').select('id', { count: 'exact', head: true }).eq('org_id', org).eq('status', 'failed'),
     supabase.from('orders').select('id', { count: 'exact', head: true }).eq('org_id', org).lt('delivery_date', today).in('status', OPEN),
+    // Delivered in the last 7 days where the driver counted fewer empties than exchange cylinders
+    supabase.from('orders').select('id, empties_back, order_items ( quantity, cylinder_option )').eq('org_id', org).eq('status', 'delivered').not('empties_back', 'is', null).gte('delivery_date', addDays(today, -7)),
   ])
+  const emptiesShort = ((recentDone.data ?? []) as { empties_back: number; order_items: { quantity: number; cylinder_option: string | null }[] }[])
+    .filter((o) => o.empties_back < o.order_items.filter((i) => i.cylinder_option === 'exchange').reduce((n, i) => n + i.quantity, 0)).length
 
   const rows = (todays.data ?? []) as unknown as Row[]
   const dist = await milesFor(rows, depotFrom(member.org.settings))
@@ -61,6 +66,8 @@ export default async function TodayPage() {
   const attention = ([
     { label: 'Overdue', count: late.count ?? 0, href: '/orders?when=late', icon: 'clock', tone: 'red' },
     { label: 'Failed: rebook', count: failed.count ?? 0, href: '/orders?status=failed', icon: 'alert', tone: 'red' },
+    { label: 'No driver today', count: rows.filter((o) => OPEN.includes(o.status) && !(o as { driver_id?: string | null }).driver_id).length, href: '/deliveries', icon: 'truck', tone: 'amber' },
+    { label: 'Empties missing', count: emptiesShort, href: '/orders?status=delivered', icon: 'repeat', tone: 'amber' },
     { label: 'Sync problems', count: failedSync.count ?? 0, href: '/settings/woocommerce', icon: 'sync', tone: 'red' },
     { label: 'Web items to check', count: unmapped.count ?? 0, href: '/orders?check=1', icon: 'globe', tone: 'amber' },
   ] satisfies Attention[]).filter((a) => a.count > 0)
@@ -219,7 +226,7 @@ function DeliveryCard({ o, n }: { o: Row; n: number }) {
       <div className="flex gap-2 mt-3.5">
         <div className="flex-1 min-w-0">
           <DeliverButton id={o.id} orderNo={o.order_no} customer={name} signer={o.customers?.company_name ? '' : name} total={o.total_pence} items={itemText}
-            address={[a.line1, a.town, a.postcode].filter(Boolean).join(', ')} collect={collect} label="Delivered" icon="check" className="!h-11" />
+            address={[a.line1, a.town, a.postcode].filter(Boolean).join(', ')} collect={collect} empties={o.order_items.filter((i) => i.cylinder_option === 'exchange').reduce((n, i) => n + i.quantity, 0)} label="Delivered" icon="check" className="!h-11" />
         </div>
         <a href={phone ? `tel:${phone}` : undefined} aria-label={`Call ${name}`} aria-disabled={!phone} className={`btn2 ib !w-11 !h-11 ${phone ? '' : 'opacity-40 pointer-events-none'}`}><Icon name="phone" size={18} /></a>
         <a href={mapsLink(a)} target="_blank" rel="noopener noreferrer" aria-label={`Navigate to ${a.postcode ?? name}`} className="btn2 ib !w-11 !h-11"><Icon name="pin" size={18} /></a>

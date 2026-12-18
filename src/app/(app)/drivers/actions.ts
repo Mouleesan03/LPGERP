@@ -5,7 +5,7 @@ import { redirect } from 'next/navigation'
 import { z } from 'zod'
 import { requireAdmin } from '@/lib/auth'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { DEMO_AS_COOKIE, isDemo } from '@/lib/demo/flag'
+import { DEMO_AS_COOKIE, DEMO_USER_ID, isDemo } from '@/lib/demo/flag'
 
 export type TeamState = { ok?: boolean; error?: string; message?: string } | undefined
 
@@ -82,7 +82,7 @@ export async function demoViewAs(form: FormData) {
   if (!isDemo()) return
   const jar = await cookies()
   const id = String(form.get('user_id') ?? '')
-  if (id) jar.set(DEMO_AS_COOKIE, id, { path: '/', httpOnly: true, sameSite: 'lax' })
-  else jar.delete(DEMO_AS_COOKIE)
+  // The cookie is the demo session: "Back to office" signs in as the demo owner again
+  jar.set(DEMO_AS_COOKIE, id || DEMO_USER_ID, { path: '/', httpOnly: true, sameSite: 'lax', maxAge: 60 * 60 * 24 * 30 })
   redirect(id ? '/driver' : '/drivers')
 }

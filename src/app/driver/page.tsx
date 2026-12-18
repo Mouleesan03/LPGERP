@@ -13,16 +13,17 @@ import { Icon, WaIcon } from '@/components/ui/icon'
 import { customerName, StatusPill } from '@/components/ui/status'
 import { setMapApp } from './actions'
 import { InstallApp } from './install'
+import { DeliverButton, FailButton } from '@/app/(app)/orders/[id]/order-actions'
 
 type Addr = { name?: string; company?: string; line1?: string; line2?: string; town?: string; postcode?: string; access_notes?: string }
 type Job = {
-  id: string; order_no: string; status: string; delivery_slot: string; delivery_notes: string
+  id: string; order_no: string; status: string; failed_reason: string | null; empties_back: number | null; delivery_slot: string; delivery_notes: string
   payment_plan: string; payment_status: string; total_pence: number; paid_pence: number; delivery_address: Addr | null
   customers: { first_name: string; last_name: string; company_name: string; phone: string } | null
   order_items: { description: string; quantity: number; cylinder_option: string | null; product_id: string | null }[]
   address_id: string | null; customer_addresses: { lat: number | null; lng: number | null } | null
 }
-const SELECT = 'id, order_no, status, delivery_slot, delivery_notes, payment_plan, payment_status, total_pence, paid_pence, delivery_address, customers ( first_name, last_name, company_name, phone ), order_items ( description, quantity, cylinder_option, product_id ), address_id, customer_addresses ( lat, lng )'
+const SELECT = 'id, order_no, status, failed_reason, empties_back, delivery_slot, delivery_notes, payment_plan, payment_status, total_pence, paid_pence, delivery_address, customers ( first_name, last_name, company_name, phone ), order_items ( description, quantity, cylinder_option, product_id ), address_id, customer_addresses ( lat, lng )'
 const OPEN = ['received', 'assigned', 'out_for_delivery']
 const slotRank = (s: string) => (/morning|am\b|before/i.test(s) ? 0 : /afternoon|pm\b/i.test(s) ? 1 : /evening/i.test(s) ? 2 : 3)
 const MAP_NAME: Record<MapApp, string> = { google: 'Google Maps', waze: 'Waze' }
@@ -61,6 +62,18 @@ export default async function DriverJobs({ searchParams }: { searchParams: Promi
   const hour = Number(new Date().toLocaleString('en-GB', { timeZone: tz, hour: '2-digit', hour12: false }))
   const hello = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'
   const [next, ...later] = togo
+  // Delivered (signature, payment, empties) and Failed (reason), done by the driver at the door
+  const finish = (o: Job, big: boolean) => {
+    const v = view(o)
+    const items = o.order_items.map((i) => `${i.quantity} × ${i.description}${i.cylinder_option === 'new' ? ' (new cylinder)' : i.cylinder_option === 'exchange' ? ' (collect empty)' : ''}`)
+    return (
+      <div className={`grid grid-cols-[1fr_auto] gap-2 ${big ? 'mt-3' : 'mt-2'}`}>
+        <DeliverButton as="driver" id={o.id} orderNo={o.order_no} customer={v.name} signer={o.customers?.company_name ? '' : v.name} address={[v.street, v.a.postcode].filter(Boolean).join(', ')}
+          items={items} total={v.due || o.total_pence} collect={v.due > 0} empties={v.back} label="Delivered" icon="check" className={big ? '!h-14 !text-[17px] !bg-none !bg-[#067647]' : '!h-11 !bg-none !bg-[#067647]'} />
+        <FailButton as="driver" id={o.id} orderNo={o.order_no} customer={v.name} label={big ? 'Failed' : ''} className={`btn2 !text-[#B42318] ${big ? '!h-14 !px-4' : 'ib !w-11 !h-11'}`} />
+      </div>
+    )
+  }
 
   const view = (o: Job) => {
     const a = o.delivery_address ?? {}
@@ -136,6 +149,7 @@ export default async function DriverJobs({ searchParams }: { searchParams: Promi
               <a href={v.phone ? `tel:${v.phone}` : undefined} aria-disabled={!v.phone} className={`btn2 !h-12 ${v.phone ? '' : 'opacity-40 pointer-events-none'}`}><Icon name="phone" size={18} />Call</a>
               <a href={v.wa || undefined} target="_blank" rel="noopener noreferrer" aria-disabled={!v.wa} className={`btn2 !h-12 ${v.wa ? '' : 'opacity-40 pointer-events-none'}`}><WaIcon size={18} />On my way</a>
             </div>
+            {finish(next, true)}
           </section>
         )
       })() : null}
@@ -153,7 +167,7 @@ export default async function DriverJobs({ searchParams }: { searchParams: Promi
                     <div className="flex-1 min-w-0">
                       <div className="flex items-baseline gap-2"><span className="font-semibold truncate flex-1">{v.name}</span><b className="text-[14px] whitespace-nowrap">{v.a.postcode}</b></div>
                       <p className="text-[13px] text-[#525252] truncate">{v.street}{v.slot ? ` · ${v.slot}` : ''}</p>
-                      <p className="text-[13px] mt-1">{o.order_items.map((i) => `${i.quantity}× ${i.description}`).join(', ')}</p>
+                      <p className="text-[13px] mt-1">{o.order_items.map((i) => `${i.quantity}× ${i.description}${i.cylinder_option === 'new' ? ' (NEW)' : ''}`).join(', ')}</p>
                       {v.notes.length ? <p className="text-[12px] text-[#B54708] mt-1 flex items-center gap-1"><Icon name="alert" size={12} className="flex-none" /><span className="truncate">{v.notes[0]}</span></p> : null}
                       <p className={`text-[13px] font-semibold mt-1 ${v.due ? 'text-[#B42318]' : 'text-[#067647]'}`}>{v.due ? `Collect ${formatPence(v.due)}` : 'Nothing to collect'}</p>
                     </div>
@@ -162,6 +176,7 @@ export default async function DriverJobs({ searchParams }: { searchParams: Promi
                     <a href={v.nav} target="_blank" rel="noopener noreferrer" className="btn2 !h-11"><Icon name="pin" size={17} />Navigate</a>
                     <a href={v.phone ? `tel:${v.phone}` : undefined} aria-label={`Call ${v.name}`} aria-disabled={!v.phone} className={`btn2 ib !w-11 !h-11 ${v.phone ? '' : 'opacity-40 pointer-events-none'}`}><Icon name="phone" size={17} /></a>
                   </div>
+                  {finish(o, false)}
                 </li>
               )
             })}
@@ -182,11 +197,11 @@ export default async function DriverJobs({ searchParams }: { searchParams: Promi
         <section className="mt-2">
           <h2 className="h2 mb-2">Done · {done.length}</h2>
           <ul className="card divide-y divide-[#F2F2F2]">
-            {done.map((o) => <li key={o.id} className="flex items-center gap-3 px-4 py-3"><StatusPill status={o.status} /><span className="font-medium truncate flex-1">{customerName(o.customers)}</span><span className="cap">{o.delivery_address?.postcode}</span></li>)}
+            {done.map((o) => <li key={o.id} className="flex items-center gap-3 px-4 py-3"><StatusPill status={o.status} /><span className="min-w-0 flex-1"><span className="font-medium truncate block">{customerName(o.customers)}</span>{o.status === 'failed' && o.failed_reason ? <span className="cap block truncate">{o.failed_reason}</span> : null}</span><span className="cap">{o.delivery_address?.postcode}</span></li>)}
           </ul>
         </section>
       ) : null}
-      <p className="cap text-center mt-6">Delivered or a problem? Call the office and they will update it.</p>
+      <p className="cap text-center mt-6">Tapped the wrong button? Call the office and they will fix it.</p>
     </>
   )
 }

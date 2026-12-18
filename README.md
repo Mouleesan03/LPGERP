@@ -9,14 +9,18 @@ Stack: Next.js 16 · Supabase (Postgres, Auth, Realtime, RLS) · Vercel (London 
 ## 1. Supabase project
 
 1. https://supabase.com இல் புதிய project உருவாக்கவும். **Region: London (eu-west-2)**.
-2. **SQL Editor**-இல் கீழே உள்ள ஆறு files-ஐ இந்த வரிசையில் ஓட்டவும்:
+2. **SQL Editor**-இல் கீழே உள்ள ஒன்பது files-ஐ இந்த வரிசையில் ஓட்டவும்:
    1. `supabase/migrations/20261205000001_init.sql`: tables, triggers, order எண்கள், alert trigger
    2. `supabase/migrations/20261205000002_rls.sql`: security (RLS) மற்றும் Realtime
    3. `supabase/migrations/20261205000003_product_images.sql`: product photos storage
    4. `supabase/migrations/20261205000004_invoice_payment_signature.sql`: payment method, delivery time, signature
    5. `supabase/migrations/20261205000005_reports_expenses.sql`: product cost price, expenses (Reports-க்கு)
    6. `supabase/migrations/20261206000006_stock.sql`: stock count, order-உடன் தானாக stock மாறுவது, low-stock alert
-   6. `supabase/seed.sql`: HertsGas நிறுவனம், 21 products (இணையதள விலைகள்), website product IDs
+   7. `supabase/migrations/20261211000007_drivers_finance.sql`: drivers (order-க்கு driver), payments ledger, driver cash handover, driver-க்கு தன் jobs மட்டும் பார்க்கும் அனுமதி
+   8. `supabase/migrations/20261219000008_driver_delivery.sql`: driver தானே Delivered/Failed பதிவு (காரணம், empties back), "paid" ஆக உருவாகும் order-க்கான payment fix, payments-ஐ delete செய்ய முடியாது
+   9. `supabase/seed.sql`: HertsGas நிறுவனம், 21 products (இணையதள விலைகள்), website product IDs
+   (அல்லது புதிய project-இல் `supabase/setup-all.sql` ஒன்றை மட்டும் ஓட்டினால் 001–008 + seed எல்லாம் ஒரே முறையில் நடக்கும்.)
+
 3. **Authentication → Users → Add user**: office admin-இன் email மற்றும் password-ஐ client தானே உள்ளிட வேண்டும்.
 4. அந்த user-ஐ owner ஆக்க SQL Editor-இல் ஓட்டவும் (email-ஐ மாற்றவும்):
 
@@ -100,6 +104,28 @@ npm run dev
 ```
 
 http://localhost:3000 திறந்து login செய்யவும்.
+
+### Demo mode test login (`DEMO_MODE=1`)
+
+Dummy data மட்டும், Supabase தேவையில்லை. Login page-இல் "Test accounts" பொத்தானை அழுத்தினால் நேரடியாக உள்ளே செல்லும்.
+
+| கணக்கு | Email | Password |
+|---|---|---|
+| Office (owner) | `demo@hertsgas.local` | `hertsgas-test` |
+| Driver: Dan Driver | `dan@hertsgas.local` | `hertsgas-test` |
+| Driver: Sam Patel | `sam@hertsgas.local` | `hertsgas-test` |
+
+Password-ஐ மாற்ற `.env.local`-இல் `DEMO_PASSWORD=...` சேர்க்கவும். Drivers page-இல் புதிதாகச் சேர்க்கும் driver-க்கும் இதே password. Server restart செய்தால் data reset ஆகும், login-உம் மீண்டும் தேவை.
+
+### Android phone-இல் சோதிக்க
+
+Phone-உம் Mac-உம் ஒரே Wi-Fi-இல் இருக்க வேண்டும். Phone Chrome-இல் `http://<Mac IP>:3000` திறக்கவும் (Mac IP: `ipconfig getifaddr en0`).
+
+⚠️ `http://IP` secure இல்லை, அதனால் **PWA install, offline (service worker) வேலை செய்யாது**. Install செய்த app-ஆக (PWA) சோதிக்க:
+
+1. **USB (சிறந்தது):** Phone-இல் USB debugging on செய்து, Mac-இல் `adb reverse tcp:3000 tcp:3000` ஓட்டவும். பிறகு phone Chrome-இல் `http://localhost:3000` திறந்து ⋮ → *Add to Home screen / Install app*.
+2. **USB இல்லாமல்:** Phone Chrome-இல் `chrome://flags/#unsafely-treat-insecure-origin-as-secure` → `http://<Mac IP>:3000` சேர்த்து Enable → Relaunch.
+3. **Client சோதனைக்கு:** Vercel preview (HTTPS) link அனுப்புவது எளிது.
 
 ## 5. Vercel deploy
 

@@ -8,5 +8,12 @@ export const DEMO_DRIVERS = [
   { id: '00000000-0000-4000-8000-00000000d001', name: 'Dan Driver', email: 'dan@hertsgas.local', phone: '07700 900201' },
   { id: '00000000-0000-4000-8000-00000000d002', name: 'Sam Patel', email: 'sam@hertsgas.local', phone: '07700 900202' },
 ]
-/** Demo only: cookie that makes the app act as another team member (e.g. a driver), to check what they see. */
+/** Demo only: the signed-in team member's user id (set by the demo sign-in or "View as"). No cookie = signed out. */
 export const DEMO_AS_COOKIE = 'hg_demo_as'
+/** Demo only: one test password for every demo account. Override with DEMO_PASSWORD in .env.local. Not a real secret. */
+export const demoPassword = () => process.env.DEMO_PASSWORD || 'hertsgas-test'
+/** Demo only: accounts offered as one-tap sign-ins on the login page. */
+export const DEMO_LOGINS = [
+  { email: 'demo@hertsgas.local', label: 'Office (owner)' },
+  ...DEMO_DRIVERS.map((d) => ({ email: d.email, label: `Driver: ${d.name}` })),
+]

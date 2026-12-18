@@ -10,7 +10,8 @@ const csp = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https://*.supabase.co",
   "font-src 'self'",
-  `connect-src 'self' https://*.supabase.co wss://*.supabase.co https://api.postcodes.io${dev ? ' ws://localhost:*' : ''}`,
+  // dev: live reload websocket also from a phone on the same Wi-Fi (http://192.168.x.x:port)
+  `connect-src 'self' https://*.supabase.co wss://*.supabase.co https://api.postcodes.io${dev ? ' ws:' : ''}`,
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",
@@ -29,6 +30,8 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   devIndicators: false,
+  // dev only: let a phone on the same Wi-Fi open the dev server by the Mac's IP (e.g. http://192.168.8.128:3000)
+  allowedDevOrigins: ['192.168.*.*', '10.*.*.*', '*.local'],
   async headers() {
     return [{ source: '/:path*', headers: securityHeaders }]
   },
