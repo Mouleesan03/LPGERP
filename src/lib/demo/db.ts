@@ -41,13 +41,13 @@ const DEFAULTS: Record<string, () => Row> = {
   customers: () => ({ id: randomUUID(), customer_no: '', type: 'domestic', first_name: '', last_name: '', company_name: '', email: null, phone: '', phone_normalized: '', is_trade_account: false, delivery_instructions: '', internal_notes: '', source: 'manual', woo_customer_id: null, created_at: now(), updated_at: now() }),
   customer_addresses: () => ({ id: randomUUID(), label: 'Home', line2: '', town: '', county: '', lat: null, lng: null, access_notes: '', is_default: false, created_at: now() }),
   products: () => ({ id: randomUUID(), sku: '', cost_pence: 0, stock_qty: null, low_stock_at: 5, size_kg: null, is_cylinder: true, cylinder_charge_pence: 0, vat_rate: 5, woo_product_id: null, woo_variation_ids: [], image_url: null, description: '', active: true, sort_order: 0, created_at: now(), updated_at: now() }),
-  orders: () => ({ id: randomUUID(), order_no: '', address_id: null, delivery_address: {}, source: 'manual', woo_order_id: null, woo_order_number: null, status: 'received', payment_plan: 'driver_collects', payment_status: 'unpaid', delivery_date: null, delivery_notes: '', payment_method: '', payment_method_title: '', paid_at: null, delivery_slot: '', delivered_at: null, signed_name: '', signature_data: null, driver_id: null, empties_back: null, failed_reason: '', completed_by: null, paid_pence: 0, subtotal_pence: 0, vat_pence: 0, total_pence: 0, has_unmapped_items: false, created_by: null, created_at: now(), updated_at: now() }),
+  orders: () => ({ id: randomUUID(), order_no: '', address_id: null, delivery_address: {}, source: 'manual', woo_order_id: null, woo_order_number: null, status: 'received', payment_plan: 'driver_collects', payment_status: 'unpaid', delivery_date: null, delivery_notes: '', payment_method: '', payment_method_title: '', paid_at: null, delivery_slot: '', delivered_at: null, signed_name: '', signature_data: null, driver_id: null, empties_back: null, failed_reason: '', completed_by: null, paid_pence: 0, refunded_pence: 0, subtotal_pence: 0, vat_pence: 0, total_pence: 0, has_unmapped_items: false, created_by: null, created_at: now(), updated_at: now() }),
   order_items: () => ({ id: randomUUID(), product_id: null, cylinder_option: null, cylinder_charge_pence: 0, vat_rate: 5, woo_line_id: null }),
   order_events: () => ({ from_status: null, to_status: null, note: '', actor_id: null, created_at: now() }),
   woo_sync_events: () => ({ delivery_id: null, woo_id: null, status: 'pending', error: null, attempts: 0, received_at: now(), processed_at: null }),
   notifications: () => ({ body: '', link: '', read_at: null, created_at: now() }),
   expenses: () => ({ id: randomUUID(), description: '', vat_pence: 0, created_by: null, created_at: now() }),
-  payments: () => ({ id: randomUUID(), customer_id: null, order_id: null, method: 'other', received_at: now(), driver_id: null, note: '', created_by: null, created_at: now() }),
+  payments: () => ({ id: randomUUID(), sale_refund_pence: 0, customer_id: null, order_id: null, method: 'other', received_at: now(), driver_id: null, note: '', created_by: null, created_at: now() }),
   cash_handovers: () => ({ id: randomUUID(), expected_pence: 0, counted_pence: 0, note: '', received_by: null, created_at: now() }),
   memberships: () => ({ email: '', phone: '', active: true, created_at: now() }),
 }
@@ -291,11 +291,48 @@ function balances(s: Store): Row[] {
   })
 }
 
+/** Mirrors refund_order() and reopen_delivery() in migration 009. */
+async function demoRpc(s: Store, fn: string, a: Row): Promise<Result> {
+  const { cookies } = await import('next/headers')
+  const me = (await cookies()).get(DEMO_AS_COOKIE)?.value
+  const role = s.tables.memberships.find((m) => m.user_id === me && m.active)?.role
+  const o = s.tables.orders.find((x) => x.id === a.p_order)
+  const no = (message: string): Result => ({ data: null, error: { code: 'P0001', message } })
+  const paid = Number(o?.paid_pence ?? 0), total = Number(o?.total_pence ?? 0), gone = Number(o?.refunded_pence ?? 0)
+  const fmt = (p: number) => `£${(p / 100).toFixed(2)}`
+  const event = (e: Row) => insertRows(s, 'order_events', [{ org_id: o!.org_id, order_id: o!.id, actor_id: me, ...e }])
+  if (fn === 'refund_order') {
+    if (!o || !['owner', 'admin'].includes(String(role))) return no('not_allowed')
+    const amount = Number(a.p_amount)
+    const over = o.status === 'cancelled' ? paid : Math.max(0, paid - total)
+    const left = o.status === 'delivered' ? Math.max(0, Math.min(paid, total) - gone) : 0
+    if (!(amount > 0) || amount > over + left) return no('too_much')
+    const fromOver = Math.min(amount, over)
+    insertRows(s, 'payments', [{ org_id: o.org_id, customer_id: o.customer_id, order_id: o.id, amount_pence: -amount, sale_refund_pence: amount - fromOver, method: a.p_method, note: a.p_note, created_by: me }])
+    o.refunded_pence = gone + amount - fromOver
+    if (fromOver) { const p = paid - fromOver; Object.assign(o, { paid_pence: p, payment_status: p <= 0 ? 'unpaid' : p >= total ? 'paid' : 'part_paid', ...(p <= 0 ? { paid_at: null } : {}) }) }
+    event({ type: 'refund', note: `${fmt(amount)} by ${String(a.p_method).replace('_', ' ')}${a.p_note ? `: ${a.p_note}` : ''}` })
+    return { data: null, error: null }
+  }
+  if (!o || !role || role === 'driver') return no('not_allowed')
+  if (o.status !== 'delivered') return no('not_delivered')
+  if (gone) return no('has_refund')
+  const door = s.tables.payments.filter((p) => p.order_id === o.id && p.received_at === o.delivered_at)
+  const undo = a.p_undo_payment ? Math.min(paid, door.reduce((n, p) => n + Number(p.amount_pence), 0)) : 0
+  if (undo > 0) insertRows(s, 'payments', [{ ...door.find((p) => Number(p.amount_pence) > 0)!, id: randomUUID(), amount_pence: -undo, note: 'Correction: delivery undone', created_by: me }])
+  const to = o.driver_id ? 'assigned' : 'received'
+  Object.assign(o, { status: to, delivery_date: a.p_date, delivered_at: null, signed_name: '', signature_data: null, empties_back: null, completed_by: null, failed_reason: '' })
+  if (undo > 0) Object.assign(o, { paid_pence: paid - undo, payment_status: paid - undo <= 0 ? 'unpaid' : 'part_paid', payment_method: '', payment_method_title: '', paid_at: null })
+  event({ type: 'status', from_status: 'delivered', to_status: to, note: `Delivered undone${undo > 0 ? `: ${fmt(undo)} payment taken out` : ''}` })
+  return { data: null, error: null }
+}
+
 /** Looks enough like a SupabaseClient for this app's server code. */
 export function createDemoClient() {
   const s = store()
   return {
     from: (table: string) => new Query(s, table),
+    rpc: async (fn: string, a: Row) => demoRpc(s, fn, a),
     auth: {
       getClaims: async () => {
         // Demo session: the cookie holds the signed-in member's user id (demo sign-in or "View as")

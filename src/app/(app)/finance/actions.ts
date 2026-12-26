@@ -49,7 +49,8 @@ export async function recordAccountPayment(_prev: FinState, form: FormData): Pro
     const take = Math.min(due, left)
     left -= take
     const full = take === due
-    await supabase.from('orders').update({ paid_pence: (o.paid_pence ?? 0) + take, payment_status: full ? 'paid' : 'part_paid', ...(full ? { payment_method: d.method, payment_method_title: '', paid_at: at } : {}) }).eq('org_id', org).eq('id', o.id)
+    const { data: ok } = await supabase.from('orders').update({ paid_pence: (o.paid_pence ?? 0) + take, payment_status: full ? 'paid' : 'part_paid', ...(full ? { payment_method: d.method, payment_method_title: '', paid_at: at } : {}) }).eq('org_id', org).eq('id', o.id).eq('paid_pence', o.paid_pence ?? 0).select('id')
+    if (!ok?.length) { left += take; continue } // changed by someone else: leave the money as credit
     await supabase.from('order_events').insert({ org_id: org, order_id: o.id, type: 'payment', note: `${full ? 'Paid' : 'Part paid'} from account payment: £${(take / 100).toFixed(2)}`, actor_id: member.userId })
     if (full) settled.push(o.order_no)
   }

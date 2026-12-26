@@ -90,11 +90,16 @@ export function orderCost(o: ReportOrder, costs: CostBook) {
   return { cost, missing }
 }
 
-export type Totals = { sales: number; vat: number; cost: number; gross: number; expenses: number; net: number; orders: number; failed: number; cancelled: number }
-const empty = (): Totals => ({ sales: 0, vat: 0, cost: 0, gross: 0, expenses: 0, net: 0, orders: 0, failed: 0, cancelled: 0 })
+/** Money given back on delivered goods, counted on the day it went back. */
+export type ReportRefund = { date: string; net: number; vat: number }
+/** Buying stock is not an expense here: each sale already takes off the cost of what was sold. */
+export const isStockBuy = (e: ReportExpense) => e.category === 'stock'
+
+export type Totals = { refunds: number; stock: number; sales: number; vat: number; cost: number; gross: number; expenses: number; net: number; orders: number; failed: number; cancelled: number }
+const empty = (): Totals => ({ refunds: 0, stock: 0, sales: 0, vat: 0, cost: 0, gross: 0, expenses: 0, net: 0, orders: 0, failed: 0, cancelled: 0 })
 const inRange = (d: string | null, r: Range) => !!d && d >= r.start && d <= r.end
 
-export function totals(orders: ReportOrder[], expenses: ReportExpense[], costs: CostBook, r: Range): Totals {
+export function totals(orders: ReportOrder[], expenses: ReportExpense[], costs: CostBook, r: Range, refunds: ReportRefund[] = []): Totals {
   const t = empty()
   for (const o of orders) {
     if (!inRange(o.delivery_date, r)) continue
@@ -106,16 +111,17 @@ export function totals(orders: ReportOrder[], expenses: ReportExpense[], costs: 
     t.vat += o.vat_pence
     t.cost += orderCost(o, costs).cost
   }
-  for (const e of expenses) if (inRange(e.spent_on, r)) t.expenses += e.amount_pence
+  for (const e of expenses) if (inRange(e.spent_on, r)) { if (isStockBuy(e)) t.stock += e.amount_pence; else t.expenses += e.amount_pence }
+  for (const b of refunds) if (inRange(b.date, r)) { t.refunds += b.net; t.sales -= b.net; t.vat -= b.vat }
   t.gross = t.sales - t.cost
   t.net = t.gross - t.expenses
   return t
 }
 
 export type SeriesPoint = { label: string; range: string; sales: number; gross: number; net: number; orders: number }
-export function series(orders: ReportOrder[], expenses: ReportExpense[], costs: CostBook, buckets: Bucket[]): SeriesPoint[] {
+export function series(orders: ReportOrder[], expenses: ReportExpense[], costs: CostBook, buckets: Bucket[], refunds: ReportRefund[] = []): SeriesPoint[] {
   return buckets.map((b) => {
-    const t = totals(orders, expenses, costs, b)
+    const t = totals(orders, expenses, costs, b, refunds)
     return { label: b.label, range: b.start === b.end ? dayFmt.format(toDate(b.start)) : rangeLabel(b), sales: t.sales, gross: t.gross, net: t.net, orders: t.orders }
   })
 }
@@ -146,7 +152,7 @@ export function breakdowns(orders: ReportOrder[], costs: CostBook, r: Range) {
 }
 
 export function expensesByCategory(expenses: ReportExpense[], r: Range): Slice[] {
-  return group(expenses.filter((e) => inRange(e.spent_on, r)).map((e) => ({ label: expenseLabel(e.category), value: e.amount_pence, count: 1 })))
+  return group(expenses.filter((e) => !isStockBuy(e) && inRange(e.spent_on, r)).map((e) => ({ label: expenseLabel(e.category), value: e.amount_pence, count: 1 })))
 }
 
 /** Change against the previous period as a whole percentage, or null when there is nothing to compare. */

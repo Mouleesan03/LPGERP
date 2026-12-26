@@ -30,6 +30,7 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   devIndicators: false,
+  experimental: { serverActions: { bodySizeLimit: '3mb' } }, // product photos (default is 1 MB)
   // dev only: let a phone on the same Wi-Fi open the dev server by the Mac's IP (e.g. http://192.168.8.128:3000)
   allowedDevOrigins: ['192.168.*.*', '10.*.*.*', '*.local'],
   async headers() {

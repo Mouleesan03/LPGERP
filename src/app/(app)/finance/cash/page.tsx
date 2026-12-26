@@ -73,7 +73,7 @@ export default async function DriverCash({ searchParams }: { searchParams: Promi
                   <div className="rounded-xl bg-[#F7F7F8] p-2.5"><span className="cap">Card taken</span><span className="block num text-lg font-semibold">{formatPence(d.card)}</span></div>
                 </div>
                 {d.cash.length ? (
-                  <details className="text-sm"><summary className="cap cursor-pointer">{d.cash.length} cash payment{d.cash.length === 1 ? '' : 's'}</summary>
+                  <details className="text-sm"><summary className="cap cursor-pointer">{d.cash.length} cash entr{d.cash.length === 1 ? 'y' : 'ies'}</summary>
                     <ul className="mt-2 flex flex-col gap-1">{d.cash.map((p) => <li key={p.id} className="flex gap-2"><span className="num cap w-12">{formatDateTime(p.received_at, tz).split(', ')[1]}</span><span className="flex-1 truncate">{p.orders?.order_no} · {p.customers ? customerName(p.customers) : ''}</span><span className="num font-medium">{formatPence(p.amount_pence)}</span></li>)}</ul>
                   </details>
                 ) : null}

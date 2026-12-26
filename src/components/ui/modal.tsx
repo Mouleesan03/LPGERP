@@ -29,7 +29,7 @@ export function Modal({ open, onClose, title, subtitle, size = 'md', footer, chi
     const opener = document.activeElement as HTMLElement | null
     const scrollY = window.scrollY
     document.body.style.overflow = 'hidden'
-    const first = panel.current?.querySelector<HTMLElement>('[data-autofocus], input:not([type=hidden]), select, textarea, button')
+    const first = panel.current?.querySelector<HTMLElement>('[data-autofocus]') ?? panel.current?.querySelector<HTMLElement>('input:not([type=hidden]), select, textarea, button')
     first?.focus({ preventScroll: true })
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { e.stopPropagation(); close.current() }
@@ -42,7 +42,18 @@ export function Modal({ open, onClose, title, subtitle, size = 'md', footer, chi
       }
     }
     window.addEventListener('keydown', onKey, true)
+    // Android back button or gesture closes the popup instead of leaving the page (and losing a signature).
+    type Watcher = { onclose: (() => void) | null; destroy: () => void }
+    const CW = (window as unknown as { CloseWatcher?: new () => Watcher }).CloseWatcher
+    let watcher: Watcher | null = null, gone = false
+    const watch = () => {
+      if (gone || !CW || !window.matchMedia('(pointer: coarse)').matches) return
+      watcher = new CW()
+      watcher.onclose = () => { close.current(); setTimeout(watch, 50) } // still open (busy saving)? watch again
+    }
+    watch()
     return () => {
+      gone = true; watcher?.destroy()
       window.removeEventListener('keydown', onKey, true)
       document.body.style.overflow = ''
       window.scrollTo({ top: scrollY })
@@ -61,7 +72,7 @@ export function Modal({ open, onClose, title, subtitle, size = 'md', footer, chi
             <div className="flex-1 min-w-0"><h2 id={titleId} className="text-lg font-semibold tracking-tight">{title}</h2>{subtitle ? <div className="sub mt-0.5">{subtitle}</div> : null}</div>
             <button type="button" onClick={onClose} className="btn2 ib !w-10 !h-10 !rounded-full -mr-1" aria-label="Close"><Icon name="x" size={18} /></button>
           </header>
-          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 pb-5">{children}</div>
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 pb-5" style={footer ? undefined : { paddingBottom: 'max(20px, env(safe-area-inset-bottom))' }}>{children}</div>
           {footer ? <footer className="flex flex-wrap items-center gap-2 px-5 py-3.5 border-t border-[#F1F1F2] bg-[#FCFCFC]" style={{ paddingBottom: 'max(14px, env(safe-area-inset-bottom))' }}>{footer}</footer> : null}
         </div>
       </div>

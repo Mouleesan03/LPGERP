@@ -16,7 +16,7 @@ type Result = 'created' | 'updated' | 'unchanged' | 'skipped'
 // Woo statuses that mean "a real order we should deliver"
 const IMPORT_STATUSES = new Set(['processing', 'on-hold'])
 const CANCEL_STATUSES = new Set(['cancelled', 'refunded', 'failed', 'trash'])
-const UNPAID_METHODS = new Set(['cod', 'bacs', 'cheque'])
+const UNPAID_METHODS = new Set(['cod']) // a bank transfer or cheque has a paid date once the shop confirms it
 
 async function getOrg(db: Db, orgId: string) {
   const { data, error } = await db.from('organizations').select('id, settings, woo_last_synced_at').eq('id', orgId).single()
@@ -49,15 +49,18 @@ export async function upsertCustomer(db: Db, orgId: string, c: CustomerInput) {
   let existing: { id: string; woo_customer_id: number | null } | null = null
 
   if (c.wooCustomerId) {
-    const { data } = await db.from('customers').select('id, woo_customer_id').eq('org_id', orgId).eq('woo_customer_id', c.wooCustomerId).maybeSingle()
+    const { data, error } = await db.from('customers').select('id, woo_customer_id').eq('org_id', orgId).eq('woo_customer_id', c.wooCustomerId).maybeSingle()
+    if (error) throw error // never mistake a failed lookup for a new customer
     existing = data
   }
   if (!existing && email) {
-    const { data } = await db.from('customers').select('id, woo_customer_id').eq('org_id', orgId).eq('email', email).limit(1).maybeSingle()
+    const { data, error } = await db.from('customers').select('id, woo_customer_id').eq('org_id', orgId).eq('email', email).limit(1).maybeSingle()
+    if (error) throw error
     existing = data
   }
   if (!existing && phone) {
-    const { data } = await db.from('customers').select('id, woo_customer_id').eq('org_id', orgId).eq('phone_normalized', phone).limit(1).maybeSingle()
+    const { data, error } = await db.from('customers').select('id, woo_customer_id').eq('org_id', orgId).eq('phone_normalized', phone).limit(1).maybeSingle()
+    if (error) throw error
     existing = data
   }
 
@@ -201,52 +204,8 @@ function splitVat(wo: WooOrder, items: { line_total_pence: number; vat_rate: num
 /** Finished date of a website order that is being recorded as delivered. */
 const finishedAt = (wo: WooOrder) => gmt(wo.date_completed_gmt) ?? gmt(wo.date_paid_gmt) ?? gmt(wo.date_created_gmt)!
 
-export async function processWooOrder(db: Db, orgId: string, wo: WooOrder, opts: ImportOpts = {}): Promise<Result> {
-  if (!wo?.id) return 'skipped'
-  const { data: existing } = await db.from('orders').select('id, status, payment_status, vat_pence, created_at').eq('org_id', orgId).eq('woo_order_id', wo.id).maybeSingle()
-  const paidOnline = Boolean(wo.date_paid_gmt) && !UNPAID_METHODS.has(wo.payment_method)
-  const target: Target = opts.history ? historyTarget(wo) : wo.status === 'completed' ? 'delivered' : IMPORT_STATUSES.has(wo.status) ? 'open' : null
-
-  if (existing) {
-    const patch: Record<string, unknown> = {}
-    let event: Record<string, unknown> | null = null
-    if (CANCEL_STATUSES.has(wo.status) && !['cancelled', 'delivered'].includes(existing.status)) {
-      patch.status = wo.status === 'failed' && opts.history ? 'failed' : 'cancelled'
-      event = { type: 'status', from_status: existing.status, to_status: patch.status, note: `${wo.status === 'failed' ? 'Failed' : 'Cancelled'} on website (${wo.status})` }
-    } else if (target === 'delivered' && OPEN.includes(existing.status) && (existing.status === 'received' || !opts.history)) {
-      // Completed on the website (or its staff portal), or an old order the website never closed.
-      const at = finishedAt(wo)
-      Object.assign(patch, { status: 'delivered', delivered_at: at.toISOString(), payment_status: 'paid', paid_at: (gmt(wo.date_paid_gmt) ?? at).toISOString() })
-      event = { type: 'status', from_status: existing.status, to_status: 'delivered', note: wo.status === 'completed' ? 'Completed on website' : 'Older website order, recorded as delivered' }
-    } else if (paidOnline && existing.payment_status !== 'paid') {
-      Object.assign(patch, { payment_status: 'paid', payment_plan: 'prepaid', payment_method: wo.payment_method, payment_method_title: wo.payment_method_title, paid_at: gmt(wo.date_paid_gmt)!.toISOString() })
-      event = { type: 'payment', note: `Paid online (${wo.payment_method_title})` }
-    }
-    if (opts.history) {
-      // Repair rows from earlier imports: website order date, and VAT the website left at 0.
-      const placed = gmt(wo.date_created_gmt)!.toISOString()
-      if (new Date(existing.created_at).getTime() !== new Date(placed).getTime()) patch.created_at = placed
-      if (!existing.vat_pence) {
-        const { data: its } = await db.from('order_items').select('line_total_pence, vat_rate').eq('order_id', existing.id)
-        const { total, vat } = splitVat(wo, (its ?? []).map((i) => ({ line_total_pence: i.line_total_pence, vat_rate: Number(i.vat_rate) })))
-        if (vat) Object.assign(patch, { vat_pence: vat, subtotal_pence: total - vat })
-      }
-    }
-    if (!Object.keys(patch).length) return 'unchanged'
-    await db.from('orders').update(patch).eq('id', existing.id)
-    if (event) await db.from('order_events').insert({ org_id: orgId, order_id: existing.id, ...event })
-    return 'updated'
-  }
-
-  if (!target) return 'skipped'
-
-  const org = await getOrg(db, orgId)
-  const ship = wo.shipping?.address_1 ? { ...wo.shipping, phone: wo.shipping.phone || wo.billing.phone } : wo.billing
-  const { customerId, addressId } = await upsertCustomer(db, orgId, {
-    wooCustomerId: wo.customer_id || null, email: wo.billing.email ?? '', firstName: wo.billing.first_name, lastName: wo.billing.last_name,
-    company: wo.billing.company, phone: wo.billing.phone ?? '', address: ship,
-  })
-
+/** The website order's lines, matched to our products, with the delivery charge as its own line. */
+async function mapItems(db: Db, orgId: string, wo: WooOrder, opts: ImportOpts) {
   // match Woo products to our catalogue
   const products = opts.products ?? (await db.from('products').select(PRODUCT_COLS).eq('org_id', orgId)).data
   const byWoo = (li: WooLineItem) =>
@@ -268,12 +227,84 @@ export async function processWooOrder(db: Db, orgId: string, wo: WooOrder, opts:
   })
 
   const shippingGross = toPence(wo.shipping_total) + toPence((wo as { shipping_tax?: string }).shipping_tax ?? '0')
-  const { total, vat } = splitVat(wo, items)
   // The website's delivery charge becomes its own line, so the items add up to the order total.
   if (shippingGross > 0) items.push({
     org_id: orgId, product_id: null, description: DELIVERY_LINE, quantity: 1, cylinder_option: null,
     unit_price_pence: shippingGross, cylinder_charge_pence: 0, vat_rate: items[0]?.vat_rate ?? 5, line_total_pence: shippingGross, woo_line_id: null as unknown as number,
   })
+  return { items, unmapped }
+}
+
+export async function processWooOrder(db: Db, orgId: string, wo: WooOrder, opts: ImportOpts = {}): Promise<Result> {
+  if (!wo?.id) return 'skipped'
+  const { data: existing, error: findErr } = await db.from('orders').select('id, order_no, status, payment_status, vat_pence, created_at').eq('org_id', orgId).eq('woo_order_id', wo.id).maybeSingle()
+  if (findErr) throw findErr
+  const paidOnline = Boolean(wo.date_paid_gmt) && !UNPAID_METHODS.has(wo.payment_method)
+  const target: Target = opts.history ? historyTarget(wo) : wo.status === 'completed' ? 'delivered' : IMPORT_STATUSES.has(wo.status) ? 'open' : null
+
+  if (existing) {
+    // Booked before, or undone here: the website still says paid or completed, and must not book it twice.
+    const { count: booked } = await db.from('payments').select('id', { count: 'exact', head: true }).eq('order_id', existing.id).eq('method', 'online')
+    const { count: undone } = await db.from('order_events').select('id', { count: 'exact', head: true }).eq('order_id', existing.id).ilike('note', 'Delivered undone%')
+    const patch: Record<string, unknown> = {}
+    let event: Record<string, unknown> | null = null
+    if (CANCEL_STATUSES.has(wo.status) && !['cancelled', 'delivered'].includes(existing.status)) {
+      patch.status = wo.status === 'failed' && opts.history ? 'failed' : 'cancelled'
+      event = { type: 'status', from_status: existing.status, to_status: patch.status, note: `${wo.status === 'failed' ? 'Failed' : 'Cancelled'} on website (${wo.status})` }
+    } else if (target === 'delivered' && !undone && OPEN.includes(existing.status) && (existing.status === 'received' || !opts.history)) {
+      // Completed on the website (or its staff portal), or an old order the website never closed.
+      const at = finishedAt(wo)
+      Object.assign(patch, { status: 'delivered', delivered_at: at.toISOString(), payment_status: 'paid', paid_at: (gmt(wo.date_paid_gmt) ?? at).toISOString() })
+      event = { type: 'status', from_status: existing.status, to_status: 'delivered', note: wo.status === 'completed' ? 'Completed on website' : 'Older website order, recorded as delivered' }
+    } else if (paidOnline && existing.payment_status !== 'paid' && existing.status !== 'cancelled' && !booked) {
+      Object.assign(patch, { payment_status: 'paid', payment_plan: 'prepaid', payment_method: wo.payment_method, payment_method_title: wo.payment_method_title, paid_at: gmt(wo.date_paid_gmt)!.toISOString() })
+      event = { type: 'payment', note: `Paid online (${wo.payment_method_title})` }
+    }
+    if (opts.history) {
+      // Repair rows from earlier imports: website order date, and VAT the website left at 0.
+      const placed = gmt(wo.date_created_gmt)!.toISOString()
+      if (new Date(existing.created_at).getTime() !== new Date(placed).getTime()) patch.created_at = placed
+      if (!existing.vat_pence) {
+        const { data: its } = await db.from('order_items').select('line_total_pence, vat_rate').eq('order_id', existing.id)
+        const { total, vat } = splitVat(wo, (its ?? []).map((i) => ({ line_total_pence: i.line_total_pence, vat_rate: Number(i.vat_rate) })))
+        if (vat) Object.assign(patch, { vat_pence: vat, subtotal_pence: total - vat })
+      }
+    }
+    // Refunded after it was delivered: sales figures stay, but the office must know.
+    if (wo.status === 'refunded' && existing.status === 'delivered' && !opts.history) {
+      const { data: told } = await db.from('order_events').select('id').eq('order_id', existing.id).ilike('note', 'Refunded on website%').limit(1)
+      if (!told?.length) {
+        await db.from('order_events').insert({ org_id: orgId, order_id: existing.id, type: 'note', note: 'Refunded on website after delivery' })
+        await db.from('notifications').insert({ org_id: orgId, type: 'refund', title: `${existing.order_no}: refunded on the website`, body: 'It was already delivered here, so it still counts as a sale. Record the refund on the order to correct profit and VAT.', link: `/orders/${existing.id}` })
+        return 'updated'
+      }
+    }
+    // An earlier try saved the order but not its items: put them in now.
+    const { count: lineCount } = await db.from('order_items').select('id', { count: 'exact', head: true }).eq('order_id', existing.id)
+    const refilled = lineCount === 0 && wo.line_items?.length > 0
+    if (refilled) {
+      const { items } = await mapItems(db, orgId, wo, opts)
+      const { error: itemErr } = await db.from('order_items').insert(items.map((i) => ({ ...i, order_id: existing.id })))
+      if (itemErr) throw itemErr
+    }
+    if (!Object.keys(patch).length) return refilled ? 'updated' : 'unchanged'
+    const { error: upErr } = await db.from('orders').update(patch).eq('id', existing.id)
+    if (upErr) throw upErr
+    if (event) await db.from('order_events').insert({ org_id: orgId, order_id: existing.id, ...event })
+    return 'updated'
+  }
+
+  if (!target) return 'skipped'
+
+  const org = await getOrg(db, orgId)
+  const ship = wo.shipping?.address_1 ? { ...wo.shipping, phone: wo.shipping.phone || wo.billing.phone } : wo.billing
+  const { customerId, addressId } = await upsertCustomer(db, orgId, {
+    wooCustomerId: wo.customer_id || null, email: wo.billing.email ?? '', firstName: wo.billing.first_name, lastName: wo.billing.last_name,
+    company: wo.billing.company, phone: wo.billing.phone ?? '', address: ship,
+  })
+
+  const { items, unmapped } = await mapItems(db, orgId, wo, opts)
+  const { total, vat } = splitVat(wo, items.filter((i) => i.description !== DELIVERY_LINE))
   const s = org.settings
   const placed = gmt(wo.date_created_gmt)!
   const status = target === 'open' ? 'received' : target
@@ -362,6 +393,7 @@ export async function reconcile(orgId: string) {
   const startedAt = new Date().toISOString()
   try {
     const orders = await fetchOrdersModifiedSince(since.toISOString())
+    let resume = startedAt
     for (const o of orders) {
       summary.pulled++
       try {
@@ -370,12 +402,19 @@ export async function reconcile(orgId: string) {
         if (r === 'updated') summary.updated++
       } catch (e) {
         summary.errors.push(`#${o.number}: ${(e as Error).message}`)
+        // Start again from the first order that failed, so it is not skipped for good (for up to a week).
+        const at = gmt(o.date_modified_gmt)
+        if (at && at.toISOString() < resume && Date.now() - at.getTime() < 7 * 86400000) resume = at.toISOString()
       }
     }
-    await db.from('organizations').update({ woo_last_synced_at: startedAt }).eq('id', orgId)
+    // A very long backlog comes in 500 at a time: carry on from the last one next time.
+    const lastSeen = orders.length >= 500 ? gmt(orders[orders.length - 1].date_modified_gmt) : null
+    if (lastSeen && lastSeen.toISOString() < resume) resume = lastSeen.toISOString()
+    await db.from('organizations').update({ woo_last_synced_at: resume }).eq('id', orgId)
   } catch (e) {
     summary.errors.push((e as Error).message)
   }
+  if (summary.errors.length) await db.from('notifications').insert({ org_id: orgId, type: 'sync_error', title: 'Website sync had problems', body: summary.errors.slice(0, 2).join('; ').slice(0, 300), link: '/settings/woocommerce' })
   return summary
 }
 

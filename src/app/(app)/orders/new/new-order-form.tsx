@@ -32,7 +32,7 @@ export function NewOrderForm({ products, suggestedDate, cutoff, preset, presetAd
   const [date, setDate] = useState(suggestedDate)
   const [notes, setNotes] = useState(preset?.delivery_instructions ?? '')
   const [source, setSource] = useState<'phone' | 'manual' | 'whatsapp'>('phone')
-  const [allowDup, setAllowDup] = useState(false)
+  const [autoNotes, setAutoNotes] = useState(preset?.delivery_instructions ?? '') // filled in from the customer, not typed
   // Delivery charge: worked out from the address, like the website; the person taking the order can change it.
   const [geo, setGeo] = useState<{ pc: string; lat: number; lng: number } | null>(null)
   const [feeFor, setFeeFor] = useState<{ key: string; pence: number } | null>(null) // a charge picked by hand, for this address only
@@ -69,12 +69,15 @@ export function NewOrderForm({ products, suggestedDate, cutoff, preset, presetAd
   })
   const update = (i: number, patch: Partial<Line>) => setLines((prev) => prev.map((l, j) => (j === i ? { ...l, ...patch } : l)).filter((l) => l.qty > 0))
 
+  // "Paid" means the money is in, unless the box is unticked.
+  const choosePlan = (v: typeof plan) => { setPlan(v); setPaid(v === 'prepaid') }
   const pick = (c: FoundCustomer) => {
     setCustomer(c); setCreating(false)
     const a = c.customer_addresses.find((x) => x.is_default) ?? c.customer_addresses[0]
-    setAddressId(a?.id ?? 'new')
-    if (c.delivery_instructions && !notes) setNotes(c.delivery_instructions)
-    if (c.is_trade_account) setPlan('on_account')
+    setAddressId(na.line1.trim() ? 'new' : a?.id ?? 'new') // keep an address that was just typed
+    if (!notes || notes === autoNotes) setNotes(c.delivery_instructions ?? '')
+    setAutoNotes(c.delivery_instructions ?? '')
+    choosePlan(c.is_trade_account ? 'on_account' : 'driver_collects')
   }
 
   const payload = JSON.stringify({
@@ -90,7 +93,6 @@ export function NewOrderForm({ products, suggestedDate, cutoff, preset, presetAd
   return (
     <form action={action} className="pb-24 md:pb-0">
       <input type="hidden" name="payload" value={payload} />
-      {allowDup ? <input type="hidden" name="allowDuplicate" value="1" /> : null}
 
       <div className="flex flex-wrap items-center gap-3 mb-4 md:mb-5">
         <Link href="/orders" className="btn2 ib" aria-label="Back to orders"><Icon name="back" /></Link>
@@ -104,9 +106,9 @@ export function NewOrderForm({ products, suggestedDate, cutoff, preset, presetAd
         <div role="alert" className="card px-4 py-3 mb-4 flex items-center gap-3 !border-[#FECDCA] !bg-[#FEF3F2] text-[#B42318] text-sm">
           <Icon name="alert" size={18} /><span className="flex-1">{state.error}</span>
           {state.duplicate ? (
-            <span className="flex gap-2">
+            <span className="flex flex-wrap gap-2">
               <button type="button" className="btn2 !h-9 text-sm" onClick={async () => { const c = await getCustomerForOrder(state.duplicate!.id); if (c) pick(c) }}>Use {state.duplicate.name}</button>
-              <button type="button" className="btn2 !h-9 text-sm" onClick={() => setAllowDup(true)}>Create anyway</button>
+              <button name="allowDuplicate" value="1" className="btn2 !h-9 text-sm" disabled={saving}>Create anyway</button>
             </span>
           ) : null}
         </div>
@@ -117,7 +119,7 @@ export function NewOrderForm({ products, suggestedDate, cutoff, preset, presetAd
           {/* Customer */}
           <section className="card p-4 md:p-5">
             <div className="flex items-center mb-3"><h2 className="h2 flex-1">Customer</h2>
-              {customer || creating ? <button type="button" className="text-sm font-semibold text-[#C2410C]" onClick={() => { setCustomer(null); setCreating(false); setAddressId(null) }}>Change</button> : null}
+              {customer || creating ? <button type="button" className="text-sm font-semibold text-[#C2410C]" onClick={() => { setCustomer(null); setCreating(false); setAddressId(null); setNa(emptyAddress); if (notes === autoNotes) setNotes(''); setAutoNotes(''); choosePlan('driver_collects') }}>Change</button> : null}
             </div>
             {customer ? (
               <div className="flex items-center gap-3"><Avatar name={customerName(customer)} size={44} /><div><div className="font-semibold">{customerName(customer)}</div><div className="cap">{customer.customer_no} · {customer.phone}</div></div>{customer.is_trade_account ? <span className="pill ml-auto" style={{ background: '#EFF4FF', color: '#1849A9' }}>Trade</span> : null}</div>
@@ -229,9 +231,9 @@ export function NewOrderForm({ products, suggestedDate, cutoff, preset, presetAd
           <div>
             <span className="lbl">Payment</span>
             <div className="seg w-full" role="radiogroup" aria-label="Payment">
-              {([['driver_collects', 'On delivery'], ['prepaid', 'Paid'], ['on_account', 'Account']] as const).map(([v, l]) => <button key={v} type="button" role="radio" aria-checked={plan === v} className="flex-1" onClick={() => setPlan(v)}>{l}</button>)}
+              {([['driver_collects', 'On delivery'], ['prepaid', 'Paid'], ['on_account', 'Account']] as const).map(([v, l]) => <button key={v} type="button" role="radio" aria-checked={plan === v} className="flex-1" onClick={() => choosePlan(v)}>{l}</button>)}
             </div>
-            {plan === 'prepaid' ? <label className="flex items-center gap-2 mt-2 text-sm"><input type="checkbox" className="accent-[#C2410C] w-4 h-4" checked={paid} onChange={(e) => setPaid(e.target.checked)} />Payment already received (card over phone)</label> : null}
+            {plan === 'prepaid' ? <label className="flex items-center gap-2 mt-2 text-sm"><input type="checkbox" className="accent-[#C2410C] w-4 h-4" checked={paid} onChange={(e) => setPaid(e.target.checked)} />Payment received (untick if still waiting)</label> : null}
           </div>
           <label><span className="lbl">Delivery notes</span><textarea className="inp !h-auto py-2.5 min-h-[72px]" value={notes} maxLength={1000} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Cylinders round the back" /></label>
 

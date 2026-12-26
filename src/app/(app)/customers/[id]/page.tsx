@@ -1,3 +1,4 @@
+import { saleRefunds } from '@/lib/refunds'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { z } from 'zod'
@@ -28,7 +29,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const [{ data: c }, { data: orders }, { data: all }] = await Promise.all([
     supabase.from('customers').select('*, customer_addresses ( id, label, line1, line2, town, county, postcode, access_notes, is_default, lat )').eq('org_id', member.org.id).eq('id', id).maybeSingle(),
     supabase.from('orders').select('id, order_no, status, delivery_date, total_pence, source, order_items ( description, quantity, product_id )').eq('org_id', member.org.id).eq('customer_id', id).order('created_at', { ascending: false }).limit(20),
-    supabase.from('orders').select('status, payment_status, total_pence').eq('org_id', member.org.id).eq('customer_id', id),
+    supabase.from('orders').select('status, payment_status, total_pence, paid_pence').eq('org_id', member.org.id).eq('customer_id', id),
   ])
   if (!c) notFound()
   const name = customerName(c)
@@ -48,12 +49,13 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const dupOrders = dups.length ? await Promise.all(dups.map((d) => supabase.from('orders').select('id', { count: 'exact', head: true }).eq('org_id', member.org.id).eq('customer_id', d.id).then((r) => r.count ?? 0))) : []
   const last = (orders ?? []).find((o) => o.status !== 'cancelled' && o.order_items.some((i) => i.product_id))
   // Money view for this customer: what was delivered, what came in, what is still owed.
+  const givenBack = (await saleRefunds(supabase, member.org.id, { customer: id })).reduce((a, r) => a + r.sale_refund_pence, 0)
   const live = (all ?? []).filter((o) => o.status !== 'cancelled' && o.status !== 'failed')
   const stats = {
     orders: (all ?? []).filter((o) => o.status !== 'cancelled').length,
     delivered: live.filter((o) => o.status === 'delivered').length,
-    received: live.filter((o) => o.payment_status === 'paid').reduce((a, o) => a + o.total_pence, 0),
-    owed: live.filter((o) => o.status === 'delivered' && o.payment_status !== 'paid').reduce((a, o) => a + o.total_pence, 0), // delivered but not paid, same as Reports
+    received: (all ?? []).reduce((a, o) => a + (o.paid_pence ?? 0), 0) - givenBack,
+    owed: live.filter((o) => o.status === 'delivered').reduce((a, o) => a + Math.max(0, o.total_pence - (o.paid_pence ?? 0)), 0), // delivered but not paid, same as Reports
   }
 
   return (
@@ -66,7 +68,6 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         actions={<>
           {c.phone ? <a href={`tel:${c.phone}`} className="btn2 ib ibl" aria-label={`Call ${name}`}><Icon name="phone" size={18} /><span className="hidden sm:inline">Call</span></a> : null}
           {c.phone ? <a href={waLink(c.phone)} target="_blank" rel="noopener noreferrer" className="btn2 ib ibl" aria-label={`WhatsApp ${name}`}><WaIcon size={18} /><span className="hidden sm:inline">WhatsApp</span></a> : null}
-          {admin ? <DeleteCustomer id={c.id} name={name} /> : null}
           {last ? <Link href={`/orders/new?repeat=${last.id}`} className="btn2 ib ibl" aria-label="Order again (copy last order)"><Icon name="repeat" size={18} /><span className="hidden sm:inline">Order again</span></Link> : null}
           <Link href={`/orders/new?customer=${c.id}`} className="btn !px-3.5"><Icon name="plus" size={18} />Order</Link>
         </>} />
@@ -109,8 +110,9 @@ export default async function CustomerPage({ params, searchParams }: { params: P
                 ))}
               </ul>
             ) : <p className="cap px-5 pb-5">No orders yet.</p>}
+            {(all?.length ?? 0) > (orders?.length ?? 0) ? <Link href={`/orders?status=all&q=${encodeURIComponent(c.customer_no)}`} className="flex items-center justify-center gap-1 h-12 border-t border-[#F1F1F2] text-sm font-semibold text-[#C2410C]">All {all?.length} orders<Icon name="chev" size={16} /></Link> : null}
           </section>
-          <section className="card p-4 md:p-5"><h2 className="h2 mb-3">Details</h2><EditCustomer c={{ ...c, email: c.email ?? '' }} /></section>
+          <section className="card p-4 md:p-5"><div className="flex items-center mb-3"><h2 className="h2 flex-1">Details</h2>{admin ? <DeleteCustomer id={c.id} name={name} /> : null}</div><EditCustomer c={{ ...c, email: c.email ?? '' }} /></section>
         </div>
 
         <section className="card p-4 md:p-5 flex flex-col gap-3">
@@ -118,7 +120,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           {c.customer_addresses.map((a: { id: string; label: string; line1: string; line2: string; town: string; postcode: string; access_notes: string; is_default: boolean; lat: number | null }) => (
             <div key={a.id} className="p-3 rounded-2xl border border-[#EBEBEB] text-sm">
               <div className="flex items-center gap-2 mb-1"><b className="font-semibold">{a.label}</b>{a.is_default ? <span className="src" style={{ background: '#FFF4ED', color: '#B93815' }}>MAIN</span> : null}{a.lat == null ? <span className="src" style={{ background: '#FFFAEB', color: '#B54708' }} title="Postcode not found on the map">NO MAP PIN</span> : null}
-                <form action={removeAddress} className="ml-auto"><input type="hidden" name="id" value={a.id} /><input type="hidden" name="customer_id" value={c.id} /><ConfirmButton message={`Remove the ${a.label} address (${a.postcode})?`} className="w-9 h-9 -m-2 flex items-center justify-center rounded-full text-[#737373] hover:text-[#B42318] hover:bg-[#FEF3F2]"><Icon name="x" size={16} /><span className="sr-only">Remove {a.label} address</span></ConfirmButton></form>
+                <form action={removeAddress} className="ml-auto"><input type="hidden" name="id" value={a.id} /><input type="hidden" name="customer_id" value={c.id} /><ConfirmButton message={`Remove the ${a.label} address (${a.postcode})?`} className="w-11 h-11 -m-3 flex items-center justify-center rounded-full text-[#737373] hover:text-[#B42318] hover:bg-[#FEF3F2]"><Icon name="x" size={16} /><span className="sr-only">Remove {a.label} address</span></ConfirmButton></form>
               </div>
               <div>{a.line1}{a.line2 ? `, ${a.line2}` : ''}</div><div>{a.town} <b className="font-semibold">{a.postcode}</b></div>
               {a.access_notes ? <div className="cap mt-1">{a.access_notes}</div> : null}

@@ -20,9 +20,9 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
   const period = parsePeriod((await searchParams).period)
   const r = await loadReport(member, period)
   const tz = member.org.settings.timezone
-  const cur = totals(r.orders, r.expenses, r.costs, r.cur)
-  const prev = totals(r.orders, r.expenses, r.costs, r.prev)
-  const points = series(r.orders, r.expenses, r.costs, r.buckets)
+  const cur = totals(r.orders, r.expenses, r.costs, r.cur, r.refunds)
+  const prev = totals(r.orders, r.expenses, r.costs, r.prev, r.refunds)
+  const points = series(r.orders, r.expenses, r.costs, r.buckets, r.refunds)
   const parts = breakdowns(r.orders, r.costs, r.cur)
   const costsBy = expensesByCategory(r.expenses, r.cur)
   const periodExpenses = r.expenses.filter((e) => e.spent_on >= r.cur.start && e.spent_on <= r.cur.end)
@@ -49,7 +49,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
 
       {r.noCost ? (
         <div className="card px-4 py-3 mb-4 flex items-center gap-3 !bg-[#FFFAEB] !border-[#FEDF89] text-[#B54708] text-sm">
-          <Icon name="alert" size={18} /><span className="flex-1">{r.noCost} product{r.noCost > 1 ? 's have' : ' has'} no cost price, so profit shows too high.</span>
+          <Icon name="alert" size={18} /><span className="flex-1">{r.noCost} product{r.noCost > 1 ? 's have' : ' has'} no cost price, so profit shows too high. Stock you buy is counted through these costs.</span>
           <Link href="/products" className="font-semibold underline whitespace-nowrap">Set costs</Link>
         </div>
       ) : null}
@@ -57,7 +57,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 md:gap-3 mb-4 [&>*]:min-w-0">
         <Kpi icon="coins" label="Sales" value={money(cur.sales)} d={vs(cur.sales, prev.sales)} note={`${cur.orders} order${cur.orders === 1 ? '' : 's'}`} />
         <Kpi icon="up" label="Gross profit" value={money(cur.gross)} d={vs(cur.gross, prev.gross)} note={`${margin}% margin`} />
-        <Kpi icon="receipt" label="Expenses" value={money(cur.expenses)} d={vs(cur.expenses, prev.expenses)} invert note={`${periodExpenses.length} items`} />
+        <Kpi icon="receipt" label="Expenses" value={money(cur.expenses)} d={vs(cur.expenses, prev.expenses)} invert note={cur.stock ? 'not counting stock bought' : `${periodExpenses.length} items`} />
         <Kpi icon={cur.net >= 0 ? 'check' : 'alert'} label={cur.net >= 0 ? 'Net profit' : 'Net loss'} value={money(cur.net)} d={vs(cur.net, prev.net)} tone={cur.net >= 0 ? 'good' : 'bad'} note={cur.sales ? `${Math.round((cur.net / cur.sales) * 100)}% of sales` : '—'} />
       </div>
 
@@ -70,7 +70,8 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
         <section className="card p-4 md:p-5" aria-labelledby="pl">
           <h2 id="pl" className="h2 mb-3">Profit and loss</h2>
           <dl className="text-sm">
-            <Line label="Sales (ex VAT)" value={exact(cur.sales)} />
+            <Line label="Sales (ex VAT)" value={exact(cur.sales + cur.refunds)} />
+            {cur.refunds ? <Line label="Refunds" value={`−${exact(cur.refunds)}`} muted /> : null}
             <Line label="Cost of gas and parts" value={`−${exact(cur.cost)}`} muted />
             <Line label={`Gross profit · ${margin}%`} value={exact(cur.gross)} strong />
             {costsBy.map((c) => <Line key={c.label} label={c.label} value={`−${exact(c.value)}`} muted indent />)}
@@ -81,6 +82,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
               <dd className="num font-semibold text-base">{exact(cur.net)}</dd>
             </div>
           </dl>
+          {cur.stock ? <p className="cap mt-3">Stock bought: {exact(cur.stock)}. Not taken off here, because “Cost of gas and parts” already counts what was sold.</p> : null}
           <div className="grid grid-cols-3 gap-2 mt-4 pt-3 border-t border-[#F1F1F2] text-center">
             <Mini label="VAT collected" value={money(cur.vat)} />
             <Mini label="Failed" value={String(cur.failed)} />

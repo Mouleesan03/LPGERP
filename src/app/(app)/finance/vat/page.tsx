@@ -53,7 +53,7 @@ export default async function Vat({ searchParams }: { searchParams: Promise<{ q?
         </ul>
         <aside className="flex flex-col gap-3">
           <section className="card p-4 text-sm flex flex-col gap-2">
-            <p><b className="font-semibold">{v.orders.length}</b> delivered orders and <b className="font-semibold">{v.expenses.length}</b> expenses from {p.from} to {p.to}.</p>
+            <p><b className="font-semibold">{v.orders.length}</b> delivered orders{v.refunds.length ? `, ${v.refunds.length} refund${v.refunds.length === 1 ? '' : 's'} (taken off)` : ''} and <b className="font-semibold">{v.expenses.length}</b> expenses from {p.from} to {p.to}.</p>
             <p className="cap">Sales count on the day they were delivered. Domestic LPG is 5% VAT, business 20%: each order already has the right VAT.</p>
             {v.noVat ? <p className="text-[#B54708] flex items-start gap-1.5"><Icon name="alert" size={15} className="mt-0.5 flex-none" />{v.noVat} expense{v.noVat === 1 ? ' has' : 's have'} no VAT entered. Add VAT on Reports if there was any, to reclaim it.</p> : null}
           </section>

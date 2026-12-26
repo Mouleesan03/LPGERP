@@ -1,6 +1,7 @@
 import 'server-only'
 import { addDays } from '@/lib/reports'
 import { startOfDayUtc } from '@/lib/dates'
+import { refundVat, saleRefunds, type SaleRefund } from '@/lib/refunds'
 
 /** How money came in, as kept in the payments ledger. */
 export const LEDGER_METHODS: [string, string][] = [['cash', 'Cash'], ['card', 'Card'], ['bank_transfer', 'Bank transfer'], ['online', 'Online (website)'], ['cheque', 'Cheque'], ['other', 'Other']]
@@ -11,6 +12,8 @@ export type Payment = {
   orders: { order_no: string; payment_plan: string } | null
   customers: { first_name: string; last_name: string; company_name: string; customer_no: string } | null
 }
+/** What a ledger row is called: a minus row is a refund, or a correction after an undone delivery. */
+export const payKind = (p: { amount_pence: number; note: string }) => (p.amount_pence >= 0 ? '' : p.note.startsWith('Correction') ? 'Correction' : 'Refund')
 export const PAYMENT_SELECT = 'id, amount_pence, method, received_at, driver_id, note, order_id, customer_id, orders ( order_no, payment_plan ), customers ( first_name, last_name, company_name, customer_no )'
 
 /** A date range from the URL (YYYY-MM-DD), defaulting to this month so far. */
@@ -51,11 +54,15 @@ export type StatementLine = { date: string; kind: 'order' | 'payment'; ref: stri
 export function buildStatement(
   orders: { id: string; order_no: string; delivery_date: string | null; delivered_at: string | null; total_pence: number }[],
   payments: { id: string; received_at: string; amount_pence: number; method: string; note: string; orders: { order_no: string } | null }[],
+  refunds: SaleRefund[],
   dayOf: (ts: string) => string,
 ): { lines: StatementLine[]; balance: number; charged: number; paid: number } {
+  // A refund on delivered goods is money back for a smaller sale: the two cancel out, so it is left off.
+  const off = new Map(refunds.map((r) => [r.id, r.sale_refund_pence]))
+  const money = payments.map((p) => ({ ...p, amount_pence: p.amount_pence + (off.get(p.id) ?? 0) })).filter((p) => p.amount_pence)
   const rows: Omit<StatementLine, 'balance'>[] = [
     ...orders.map((o) => ({ date: o.delivered_at ? dayOf(o.delivered_at) : o.delivery_date ?? '', kind: 'order' as const, ref: o.order_no, detail: 'Delivery', debit: o.total_pence, credit: 0, href: `/orders/${o.id}` })),
-    ...payments.map((p) => ({ date: dayOf(p.received_at), kind: 'payment' as const, ref: p.orders?.order_no ?? '', detail: `Payment · ${ledgerLabel(p.method)}${p.note ? ` · ${p.note}` : ''}`, debit: 0, credit: p.amount_pence })),
+    ...money.map((p) => ({ date: dayOf(p.received_at), kind: 'payment' as const, ref: p.orders?.order_no ?? '', detail: `${p.amount_pence < 0 ? 'Refund' : 'Payment'} · ${ledgerLabel(p.method)}${p.note ? ` · ${p.note}` : ''}`, debit: Math.max(0, -p.amount_pence), credit: Math.max(0, p.amount_pence) })),
   ].sort((a, b) => a.date.localeCompare(b.date) || (a.kind === b.kind ? 0 : a.kind === 'order' ? -1 : 1))
   let bal = 0
   const lines = rows.map((r) => { bal += r.debit - r.credit; return { ...r, balance: bal } })
@@ -65,22 +72,26 @@ export function buildStatement(
 /** Sales VAT (delivered orders, by delivery time) and purchase VAT (expenses) for a period. */
 export async function loadVat(orgId: string, tz: string, from: string, to: string) {
   const { createClient } = await import('@/lib/supabase/server')
+  const { allRows } = await import('@/lib/supabase/all-rows')
   const supabase = await createClient()
   const { start, end } = tsRange(from, to, tz)
-  const [{ data: orders }, { data: expenses }] = await Promise.all([
-    supabase.from('orders').select('id, order_no, delivered_at, subtotal_pence, vat_pence, total_pence, delivery_address').eq('org_id', orgId).eq('status', 'delivered').gte('delivered_at', start).lt('delivered_at', end).order('delivered_at').limit(10000),
-    supabase.from('expenses').select('id, spent_on, category, description, amount_pence, vat_pence').eq('org_id', orgId).gte('spent_on', from).lte('spent_on', to).order('spent_on'),
+  type O = { id: string; order_no: string; delivered_at: string; subtotal_pence: number; vat_pence: number; total_pence: number; delivery_address: { name?: string; company?: string; postcode?: string } | null }
+  type E = { id: string; spent_on: string; category: string; description: string; amount_pence: number; vat_pence: number }
+  const [o, e, back] = await Promise.all([
+    allRows<O>(() => supabase.from('orders').select('id, order_no, delivered_at, subtotal_pence, vat_pence, total_pence, delivery_address').eq('org_id', orgId).eq('status', 'delivered').gte('delivered_at', start).lt('delivered_at', end).order('delivered_at')),
+    allRows<E>(() => supabase.from('expenses').select('id, spent_on, category, description, amount_pence, vat_pence').eq('org_id', orgId).gte('spent_on', from).lte('spent_on', to).order('spent_on')),
+    saleRefunds(supabase, orgId, { start, end }), // counted on the day the money went back
   ])
-  const o = (orders ?? []) as { id: string; order_no: string; delivered_at: string; subtotal_pence: number; vat_pence: number; total_pence: number; delivery_address: { name?: string; company?: string; postcode?: string } | null }[]
-  const e = (expenses ?? []) as { id: string; spent_on: string; category: string; description: string; amount_pence: number; vat_pence: number }[]
+  const buys = e.filter((x) => x.category !== 'wages') // wages are outside VAT, so not in box 7
   const sum = <T,>(a: T[], f: (x: T) => number) => a.reduce((s, x) => s + (f(x) || 0), 0)
-  const box1 = sum(o, (x) => x.vat_pence)
+  const backVat = sum(back, refundVat)
+  const box1 = sum(o, (x) => x.vat_pence) - backVat
   const box4 = sum(e, (x) => x.vat_pence)
   return {
-    orders: o, expenses: e,
+    orders: o, expenses: e, refunds: back,
     // The 9-box VAT return layout HMRC uses (boxes 2, 8, 9 are EU trade: zero for a UK-only gas business)
     box1, box2: 0, box3: box1, box4, box5: box1 - box4,
-    box6: sum(o, (x) => x.subtotal_pence), box7: sum(e, (x) => x.amount_pence), box8: 0, box9: 0,
-    noVat: e.filter((x) => !x.vat_pence).length,
+    box6: sum(o, (x) => x.subtotal_pence) - (sum(back, (x) => x.sale_refund_pence) - backVat), box7: sum(buys, (x) => x.amount_pence), box8: 0, box9: 0,
+    noVat: buys.filter((x) => !x.vat_pence).length,
   }
 }

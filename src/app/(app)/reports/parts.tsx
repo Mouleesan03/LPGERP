@@ -113,7 +113,7 @@ export function AddExpenseButton({ today }: { today: string }) {
   return (
     <>
       <button type="button" className="btn2 !h-10 !px-3 text-sm" onClick={() => setOpen(true)}><Icon name="plus" size={16} />Add</button>
-      <Modal open={open} onClose={() => !pending && setOpen(false)} size="sm" title="Add expense" subtitle="Ex VAT. Counts against net profit."
+      <Modal open={open} onClose={() => !pending && setOpen(false)} size="sm" title="Add expense" subtitle="Ex VAT. Counts against net profit, except stock you buy: the cost price of each sale already covers it."
         footer={<>
           {state?.error ? <span role="alert" className="text-sm text-[#B42318] w-full">{state.error}</span> : null}
           <button type="button" className="btn2 flex-1" onClick={() => setOpen(false)} disabled={pending}>Cancel</button>

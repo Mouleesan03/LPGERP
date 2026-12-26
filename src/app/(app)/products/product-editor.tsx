@@ -1,7 +1,7 @@
 'use client'
 /* eslint-disable @next/next/no-img-element -- local preview of a picked photo */
 import { useRef, useState, useTransition } from 'react'
-import { useRouter } from 'next/navigation'
+import { unstable_rethrow, useRouter } from 'next/navigation'
 import { Icon } from '@/components/ui/icon'
 import { Modal } from '@/components/ui/modal'
 import { ProductThumb } from '@/components/ui/product-thumb'
@@ -43,17 +43,21 @@ export function AddProduct() {
   )
 }
 
-/** Shrink a photo in the browser to a ≤800px WebP before upload: fast on 4G and cheap to store. */
+/** Shrink a photo in the browser to ≤800px before upload (WebP, or JPEG where the browser cannot make WebP, e.g. iPhone): fast on 4G and cheap to store. */
 async function toWebp(file: File): Promise<File> {
   const bmp = await createImageBitmap(file)
   const scale = Math.min(1, 800 / Math.max(bmp.width, bmp.height))
   const canvas = document.createElement('canvas')
   canvas.width = Math.round(bmp.width * scale)
   canvas.height = Math.round(bmp.height * scale)
-  canvas.getContext('2d')!.drawImage(bmp, 0, 0, canvas.width, canvas.height)
-  const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/webp', 0.85))
+  const ctx = canvas.getContext('2d')!
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height) // JPEG has no transparency
+  ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height)
+  const make = (type: string) => new Promise<Blob | null>((r) => canvas.toBlob(r, type, 0.85))
+  let blob = await make('image/webp')
+  if (blob?.type !== 'image/webp') blob = await make('image/jpeg')
   if (!blob) return file
-  return new File([blob], file.name.replace(/\.\w+$/, '') + '.webp', { type: 'image/webp' })
+  return new File([blob], file.name.replace(/\.\w+$/, '') + (blob.type === 'image/webp' ? '.webp' : '.jpg'), { type: blob.type })
 }
 
 function ProductModal({ open, onClose, p }: { open: boolean; onClose: () => void; p?: P }) {
@@ -63,12 +67,13 @@ function ProductModal({ open, onClose, p }: { open: boolean; onClose: () => void
   const [image, setImage] = useState<{ file: File; url: string } | null>(null)
   const [removeImage, setRemoveImage] = useState(false)
   const [error, setError] = useState('')
+  const [savedId, setSavedId] = useState('') // a new product that saved but whose photo or website update failed: retry updates it
   const [pending, start] = useTransition()
   const fileRef = useRef<HTMLInputElement>(null)
   const isPart = cat === 'accessory'
   const shownImage = image?.url ?? (removeImage ? null : p?.image_url ?? null)
 
-  const reset = () => { setImage(null); setRemoveImage(false); setError(''); setCat(p?.category ?? 'propane') }
+  const reset = () => { setImage(null); setRemoveImage(false); setError(''); setSavedId(''); setCat(p?.category ?? 'propane') }
   const close = () => { if (!pending) { reset(); onClose() } }
 
   const pick = async (f: File | undefined) => {
@@ -82,10 +87,12 @@ function ProductModal({ open, onClose, p }: { open: boolean; onClose: () => void
     } catch { setError('Could not read that photo. Try another one.') }
   }
 
-  const submit = (form: FormData) => start(async () => {
+  const submit = (form: FormData) => start(async () => { try { await save(form) } catch (e) { unstable_rethrow(e); setError('No connection. Try again.') } })
+  const save = async (form: FormData) => {
     setError('')
     const r = await saveProduct(undefined, form)
     if (!r?.ok || !r.id) { setError(r?.error ?? 'Could not save the product.'); return }
+    setSavedId(r.id)
     if (image) {
       const fd = new FormData(); fd.set('id', r.id); fd.set('image', image.file)
       const up = await uploadProductImage(fd)
@@ -95,7 +102,7 @@ function ProductModal({ open, onClose, p }: { open: boolean; onClose: () => void
     }
     if (r.error) { setError(r.error); router.refresh(); return } // saved here, website update failed
     reset(); onClose(); router.refresh()
-  })
+  }
 
   return (
     <Modal open={open} onClose={close} size="lg" title={p ? 'Edit product' : 'New product'} subtitle={p ? p.name : 'Prices include VAT'}
@@ -105,7 +112,8 @@ function ProductModal({ open, onClose, p }: { open: boolean; onClose: () => void
         <button form={formId} className="btn flex-1 md:flex-none md:min-w-[140px]" disabled={pending}>{pending ? 'Saving…' : p ? 'Save changes' : 'Add product'}</button>
       </>}>
       <form id={formId} onSubmit={(e) => { e.preventDefault(); submit(new FormData(e.currentTarget)) }} className="grid grid-cols-[minmax(0,1fr)] gap-5 md:grid-cols-[200px_minmax(0,1fr)]">
-        {p?.id ? <input type="hidden" name="id" value={p.id} /> : null}
+        {p?.id || savedId ? <input type="hidden" name="id" value={p?.id ?? savedId} /> : null}
+        {p?.id ? <input type="hidden" name="stock_was" value={p.stock_qty ?? ''} /> : null}
         <input type="hidden" name="category" value={cat} />
 
         {/* Photo */}

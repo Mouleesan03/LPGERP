@@ -8,7 +8,7 @@ export type Business = { name: string; address: string; phone?: string; email?: 
 export type InvoiceOrder = {
   order_no: string; status: string; created_at: string; source: string; woo_order_number: string | null
   delivery_date: string | null; delivery_slot: string; delivered_at: string | null; signed_name: string; signature_data: string | null
-  payment_plan: string; payment_status: string; payment_method: string; payment_method_title: string; paid_at: string | null
+  payment_plan: string; payment_status: string; paid_pence?: number | null; refunded_pence?: number; payment_method: string; payment_method_title: string; paid_at: string | null
   subtotal_pence: number; vat_pence: number; total_pence: number
   delivery_address: { name?: string; company?: string; line1?: string; line2?: string; town?: string; county?: string; postcode?: string }
   customers: { customer_no: string; first_name: string; last_name: string; company_name: string; phone: string; email: string | null } | null
@@ -57,7 +57,7 @@ export async function renderInvoicePdf(o: InvoiceOrder, biz: Business, tz: strin
   page.drawRectangle({ x: 0, y: page.getHeight() - 6, width: W, height: 6, color: BRAND })
   text(page, biz.name, M, y - 14, { size: 20, f: bold, color: BRAND })
   let hy = y - 30
-  for (const l of [biz.address, [biz.phone, biz.email].filter(Boolean).join('  ·  '), biz.website ?? ''].filter(Boolean)) { text(page, l, M, hy, { size: 8.5, color: MUTED }); hy -= 11 }
+  for (const l of [...(biz.address ?? '').split(/\r?\n/).map((l) => l.trim()), [biz.phone, biz.email].filter(Boolean).join('  ·  '), biz.website ?? ''].filter(Boolean)) { text(page, l, M, hy, { size: 8.5, color: MUTED }); hy -= 11 }
   text(page, title.toUpperCase(), W - M, y - 14, { size: 16, f: bold, right: true })
   const meta: [string, string][] = [
     [title === 'Invoice' ? 'Invoice no.' : 'Order no.', o.order_no],
@@ -127,6 +127,8 @@ export async function renderInvoicePdf(o: InvoiceOrder, biz: Business, tz: strin
   const method = paymentMethodLabel(o.payment_method, o.payment_method_title)
   const payLines = [
     paid ? `Paid${o.paid_at ? ` on ${formatDateTime(o.paid_at, tz)}` : ''}` : o.payment_plan === 'on_account' ? 'On account: payment due by your agreed terms' : 'Not paid yet',
+    o.refunded_pence ? `Refunded ${formatPence(o.refunded_pence)}` : '',
+    !paid && o.paid_pence ? `Paid so far ${formatPence(o.paid_pence)}, balance ${formatPence(o.total_pence - o.paid_pence)}` : '',
     method ? `Method: ${method}${o.source === 'woocommerce' ? ' (website)' : ''}` : '',
     !paid && biz.bank ? `Bank transfer: ${biz.bank}` : '',
   ]

@@ -1,14 +1,14 @@
 import Link from 'next/link'
 import { cookies } from 'next/headers'
 import { requireDriver } from '@/lib/auth'
-import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { formatDay, todayIn } from '@/lib/dates'
 import { addDays } from '@/lib/reports'
 import { formatPence } from '@/lib/money'
 import { MAP_COOKIE, navLink, routeLinks, waLink, type MapApp } from '@/lib/phone'
 import { businessDetails } from '@/lib/invoice/business'
 import { milesFor, nearestRoute } from '@/lib/geo'
-import { depotFrom, fmtMiles, isDeliveryLine } from '@/lib/delivery'
+import { depotFrom, fmtMiles, isDeliveryLine, slotRank } from '@/lib/delivery'
 import { Icon, WaIcon } from '@/components/ui/icon'
 import { customerName, StatusPill } from '@/components/ui/status'
 import { setMapApp } from './actions'
@@ -17,18 +17,17 @@ import { DeliverButton, FailButton } from '@/app/(app)/orders/[id]/order-actions
 
 type Addr = { name?: string; company?: string; line1?: string; line2?: string; town?: string; postcode?: string; access_notes?: string }
 type Job = {
-  id: string; order_no: string; status: string; failed_reason: string | null; empties_back: number | null; delivery_slot: string; delivery_notes: string
+  id: string; order_no: string; status: string; delivery_date: string | null; failed_reason: string | null; empties_back: number | null; delivery_slot: string; delivery_notes: string
   payment_plan: string; payment_status: string; total_pence: number; paid_pence: number; delivery_address: Addr | null
   customers: { first_name: string; last_name: string; company_name: string; phone: string } | null
   order_items: { description: string; quantity: number; cylinder_option: string | null; product_id: string | null }[]
   address_id: string | null; customer_addresses: { lat: number | null; lng: number | null } | null
 }
-const SELECT = 'id, order_no, status, failed_reason, empties_back, delivery_slot, delivery_notes, payment_plan, payment_status, total_pence, paid_pence, delivery_address, customers ( first_name, last_name, company_name, phone ), order_items ( description, quantity, cylinder_option, product_id ), address_id, customer_addresses ( lat, lng )'
+const SELECT = 'id, order_no, status, delivery_date, failed_reason, empties_back, delivery_slot, delivery_notes, payment_plan, payment_status, total_pence, paid_pence, delivery_address, customers ( first_name, last_name, company_name, phone ), order_items ( description, quantity, cylinder_option, product_id ), address_id, customer_addresses ( lat, lng )'
 const OPEN = ['received', 'assigned', 'out_for_delivery']
-const slotRank = (s: string) => (/morning|am\b|before/i.test(s) ? 0 : /afternoon|pm\b/i.test(s) ? 1 : /evening/i.test(s) ? 2 : 3)
 const MAP_NAME: Record<MapApp, string> = { google: 'Google Maps', waze: 'Waze' }
 
-/** The driver's jobs for a day, next stop first. Read only: the office marks them delivered. */
+/** The driver's jobs for a day, next stop first. They mark each one delivered or failed. */
 export default async function DriverJobs({ searchParams }: { searchParams: Promise<{ day?: string }> }) {
   const sp = await searchParams
   const member = await requireDriver()
@@ -37,9 +36,16 @@ export default async function DriverJobs({ searchParams }: { searchParams: Promi
   const tomorrow = addDays(today, 1)
   const date = sp.day === 'tomorrow' ? tomorrow : today
   const map: MapApp = (await cookies()).get(MAP_COOKIE)?.value === 'waze' ? 'waze' : 'google'
-  const supabase = await createClient()
-  const { data } = await supabase.from('orders').select(SELECT).eq('org_id', member.org.id).eq('driver_id', member.userId).eq('delivery_date', date).in('status', [...OPEN, 'delivered', 'failed'])
-  const jobs = ((data ?? []) as unknown as Job[]).map((o) => ({ ...o, order_items: o.order_items.filter((i) => !isDeliveryLine(i)) }))
+  // Drivers have no read access to the tables. The server reads only this driver's own jobs, and only these columns.
+  const supabase = createAdminClient()
+  const mine = () => supabase.from('orders').select(SELECT).eq('org_id', member.org.id).eq('driver_id', member.userId)
+  const [day, late] = await Promise.all([
+    mine().eq('delivery_date', date).in('status', [...OPEN, 'delivered', 'failed']),
+    // Unfinished jobs from earlier days stay on today's list until they are done.
+    date === today ? mine().lt('delivery_date', today).in('status', OPEN) : Promise.resolve({ data: [], error: null }),
+  ])
+  if (day.error || late.error) throw new Error('Could not load your jobs')
+  const jobs = ([...(day.data ?? []), ...(late.data ?? [])] as unknown as Job[]).map((o) => ({ ...o, order_items: o.order_items.filter((i) => !isDeliveryLine(i)) }))
   const shop = depotFrom(member.org.settings)
   const geo = await milesFor(jobs, shop)
   const open = jobs.filter((o) => OPEN.includes(o.status))
@@ -80,7 +86,9 @@ export default async function DriverJobs({ searchParams }: { searchParams: Promi
     const name = customerName(o.customers)
     const phone = o.customers?.phone ?? ''
     return {
-      a, name, phone, due: owed(o), back: backOf(o),
+      a, name, phone, due: owed(o), late: !!o.delivery_date && o.delivery_date < today,
+      waiting: o.payment_plan === 'prepaid' && o.payment_status !== 'paid', // should have been paid before delivery, and is not
+      back: backOf(o),
       street: [a.company && a.company !== name ? a.company : '', a.line1, a.line2, a.town].filter(Boolean).join(', '),
       notes: [...new Set([a.access_notes, o.delivery_notes].map((t) => t?.trim()).filter(Boolean))] as string[],
       slot: o.delivery_slot && !/^any ?time$/i.test(o.delivery_slot) ? o.delivery_slot.replace(/\s*\(.*\)$/, '') : '',
@@ -131,8 +139,8 @@ export default async function DriverJobs({ searchParams }: { searchParams: Promi
       {next ? (() => {
         const v = view(next)
         return (
-          <section className="card p-4 mb-4 !border-2 !border-[#C2410C]" aria-label="Next stop">
-            <p className="text-[12px] font-bold tracking-wider text-[#C2410C] mb-2 flex items-center gap-2">NEXT STOP{v.slot ? <span className="pill !py-0.5 !text-[11px] tracking-normal" style={{ background: '#FFF4ED', color: '#C2410C' }}><Icon name="clock" size={12} />{v.slot}</span> : null}{v.miles != null ? <span className="ml-auto text-[#A3A3A3] font-medium tracking-normal">{fmtMiles(v.miles)}</span> : null}</p>
+          <section key={next.id} className="card p-4 mb-4 !border-2 !border-[#C2410C]" aria-label="Next stop">
+            <p className="text-[12px] font-bold tracking-wider text-[#C2410C] mb-2 flex items-center gap-2">NEXT STOP{v.late ? <span className="pill !py-0.5 !text-[11px] tracking-normal" style={{ background: '#FEF3F2', color: '#B42318' }}>From {formatDay(next.delivery_date, tz)}</span> : null}{v.slot ? <span className="pill !py-0.5 !text-[11px] tracking-normal" style={{ background: '#FFF4ED', color: '#C2410C' }}><Icon name="clock" size={12} />{v.slot}</span> : null}{v.miles != null ? <span className="ml-auto text-[#A3A3A3] font-medium tracking-normal">{fmtMiles(v.miles)}</span> : null}</p>
             <h2 className="text-xl font-semibold leading-tight">{v.name}</h2>
             <p className="text-[15px] text-[#404040] mt-1">{v.street}</p>
             <p className="text-lg font-bold tracking-wide mt-0.5">{v.a.postcode}</p>
@@ -140,8 +148,8 @@ export default async function DriverJobs({ searchParams }: { searchParams: Promi
             <ul className="mt-3 flex flex-col gap-1 text-[15px]">
               {next.order_items.map((i, k) => <li key={k} className="flex gap-2"><b className="num font-semibold w-7 flex-none">{i.quantity}×</b><span>{i.description}{i.cylinder_option === 'new' ? <span className="text-[#1849A9] font-medium"> · NEW cylinder</span> : i.cylinder_option === 'exchange' ? <span className="text-[#737373]"> · swap empty</span> : null}</span></li>)}
             </ul>
-            <div className={`mt-3 rounded-xl px-3 py-2.5 flex items-center gap-2 font-semibold ${v.due ? 'bg-[#FEF3F2] text-[#B42318] text-lg' : 'bg-[#ECFDF3] text-[#067647]'}`}>
-              <Icon name={v.due ? 'coins' : 'check'} size={18} />{v.due ? `Collect ${formatPence(v.due)}` : next.payment_status === 'paid' ? 'Already paid' : next.payment_plan === 'on_account' ? 'On account: nothing to collect' : 'Paid online'}
+            <div className={`mt-3 rounded-xl px-3 py-2.5 flex items-center gap-2 font-semibold ${v.due || v.waiting ? `bg-[#FEF3F2] text-[#B42318] ${v.due ? 'text-lg' : ''}` : 'bg-[#ECFDF3] text-[#067647]'}`}>
+              <Icon name={v.due ? 'coins' : v.waiting ? 'alert' : 'check'} size={18} />{v.due ? `Collect ${formatPence(v.due)}` : v.waiting ? 'Not paid yet: call the office first' : next.payment_status === 'paid' ? 'Already paid' : next.payment_plan === 'on_account' ? 'On account: nothing to collect' : 'Paid online'}
               {v.back ? <span className="ml-auto text-[13px] font-medium text-[#525252] whitespace-nowrap">{v.back} empt{v.back === 1 ? 'y' : 'ies'} back</span> : null}
             </div>
             <a href={v.nav} target="_blank" rel="noopener noreferrer" className="btn w-full !h-14 !text-[17px] mt-3"><Icon name="pin" size={20} />Navigate with {MAP_NAME[map]}</a>
@@ -166,10 +174,10 @@ export default async function DriverJobs({ searchParams }: { searchParams: Promi
                     <span className="w-8 h-8 rounded-full bg-[#FFF1E6] text-[#C2410C] num font-semibold flex items-center justify-center flex-none">{n + 2}</span>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-baseline gap-2"><span className="font-semibold truncate flex-1">{v.name}</span><b className="text-[14px] whitespace-nowrap">{v.a.postcode}</b></div>
-                      <p className="text-[13px] text-[#525252] truncate">{v.street}{v.slot ? ` · ${v.slot}` : ''}</p>
+                      <p className="text-[13px] text-[#525252] truncate">{v.street}{v.slot ? ` · ${v.slot}` : ''}{v.late ? <b className="font-semibold text-[#B42318]"> · from {formatDay(o.delivery_date, tz)}</b> : null}</p>
                       <p className="text-[13px] mt-1">{o.order_items.map((i) => `${i.quantity}× ${i.description}${i.cylinder_option === 'new' ? ' (NEW)' : ''}`).join(', ')}</p>
                       {v.notes.length ? <p className="text-[12px] text-[#B54708] mt-1 flex items-center gap-1"><Icon name="alert" size={12} className="flex-none" /><span className="truncate">{v.notes[0]}</span></p> : null}
-                      <p className={`text-[13px] font-semibold mt-1 ${v.due ? 'text-[#B42318]' : 'text-[#067647]'}`}>{v.due ? `Collect ${formatPence(v.due)}` : 'Nothing to collect'}</p>
+                      <p className={`text-[13px] font-semibold mt-1 ${v.due || v.waiting ? 'text-[#B42318]' : 'text-[#067647]'}`}>{v.due ? `Collect ${formatPence(v.due)}` : v.waiting ? 'Not paid yet: call the office' : 'Nothing to collect'}</p>
                     </div>
                   </div>
                   <div className="grid grid-cols-[1fr_auto] gap-2 mt-2.5">

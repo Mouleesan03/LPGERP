@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { requireStaff } from '@/lib/auth'
+import { isManager, requireStaff } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
 import { startOfDayUtc, todayIn, timeAgo } from '@/lib/dates'
 import { addDays } from '@/lib/reports'
@@ -7,7 +7,7 @@ import { env } from '@/lib/env'
 import { statusMeta } from '@/lib/status'
 import { formatPence } from '@/lib/money'
 import { mapsLink } from '@/lib/phone'
-import { depotFrom, fmtMiles, isDeliveryLine } from '@/lib/delivery'
+import { depotFrom, fmtMiles, isDeliveryLine, slotRank } from '@/lib/delivery'
 import { milesFor, nearestRoute } from '@/lib/geo'
 import { DeliverButton } from './orders/[id]/order-actions'
 import { Icon, type IconName } from '@/components/ui/icon'
@@ -20,12 +20,13 @@ const FLOW = ['delivered', 'out_for_delivery', 'assigned', 'received'] as const
 const OPEN = ['received', 'assigned', 'out_for_delivery']
 const compact = (p: number) => new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP', maximumFractionDigits: p >= 100000 ? 0 : 2 }).format(p / 100)
 const slotShort = (s?: string) => (!s || /^any ?time$/i.test(s) ? '' : s.replace(/\s*\(.*\)$/, ''))
-const slotRank = (s?: string) => (/morning|am\b|before/i.test(s ?? '') ? 0 : /afternoon|pm\b/i.test(s ?? '') ? 1 : /evening/i.test(s ?? '') ? 2 : 3)
 
 type Row = OrderListItem & { delivery_address: { postcode?: string; town?: string; line1?: string } | null; order_items: { description: string; quantity: number; product_id?: string | null; cylinder_option?: string | null }[] }
 
-export default async function TodayPage() {
+export default async function TodayPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
+  const { error } = await searchParams
   const member = await requireStaff()
+  const admin = isManager(member.role)
   const supabase = await createClient()
   const tz = member.org.settings.timezone
   const today = todayIn(tz)
@@ -45,6 +46,7 @@ export default async function TodayPage() {
   const emptiesShort = ((recentDone.data ?? []) as { empties_back: number; order_items: { quantity: number; cylinder_option: string | null }[] }[])
     .filter((o) => o.empties_back < o.order_items.filter((i) => i.cylinder_option === 'exchange').reduce((n, i) => n + i.quantity, 0)).length
 
+  if (todays.error) throw new Error('Could not load today')
   const rows = (todays.data ?? []) as unknown as Row[]
   const dist = await milesFor(rows, depotFrom(member.org.settings))
   for (const o of rows) o.miles = dist.get(o)?.miles ?? null
@@ -53,7 +55,7 @@ export default async function TodayPage() {
   const done = by('delivered')
   const togo = rows.filter((o) => OPEN.includes(o.status)).length
   const value = rows.reduce((a, o) => a + o.total_pence, 0)
-  const toCollect = rows.filter((o) => OPEN.includes(o.status) && o.payment_status !== 'paid' && o.payment_plan === 'driver_collects').reduce((a, o) => a + o.total_pence, 0)
+  const toCollect = rows.filter((o) => OPEN.includes(o.status) && o.payment_status !== 'paid' && o.payment_plan === 'driver_collects').reduce((a, o) => a + o.total_pence - (o.paid_pence ?? 0), 0)
   const notStarted = by('received') + by('assigned')
   const date = new Intl.DateTimeFormat('en-GB', { timeZone: tz, weekday: 'long', day: 'numeric', month: 'long' }).format(new Date())
   const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: 'numeric', hour12: false }).format(new Date()))
@@ -68,7 +70,7 @@ export default async function TodayPage() {
     { label: 'Failed: rebook', count: failed.count ?? 0, href: '/orders?status=failed', icon: 'alert', tone: 'red' },
     { label: 'No driver today', count: rows.filter((o) => OPEN.includes(o.status) && !(o as { driver_id?: string | null }).driver_id).length, href: '/deliveries', icon: 'truck', tone: 'amber' },
     { label: 'Empties missing', count: emptiesShort, href: '/orders?status=delivered', icon: 'repeat', tone: 'amber' },
-    { label: 'Sync problems', count: failedSync.count ?? 0, href: '/settings/woocommerce', icon: 'sync', tone: 'red' },
+    { label: 'Sync problems', count: admin ? failedSync.count ?? 0 : 0, href: '/settings/woocommerce', icon: 'sync', tone: 'red' },
     { label: 'Web items to check', count: unmapped.count ?? 0, href: '/orders?check=1', icon: 'globe', tone: 'amber' },
   ] satisfies Attention[]).filter((a) => a.count > 0)
 
@@ -84,6 +86,7 @@ export default async function TodayPage() {
 
   return (
     <>
+      {error === 'admins-only' ? <p role="alert" className="card px-4 py-3 mb-4 text-sm !bg-[#FFFAEB] !border-[#FEDF89] text-[#B54708]">Only an owner or admin can open that page.</p> : null}
       {/* Hero: the day at a glance */}
       <section className="relative overflow-hidden rounded-[28px] p-5 md:p-6 mb-4 text-white" style={{ background: 'radial-gradient(120% 140% at 100% 0%, #F97316 0%, #C2410C 45%, #7C2D12 100%)' }}>
         <div aria-hidden className="absolute -right-16 -bottom-24 w-72 h-72 rounded-full bg-white/10" />
@@ -94,7 +97,7 @@ export default async function TodayPage() {
             <h1 className="text-[24px] md:text-[32px] font-semibold tracking-tight leading-tight mt-0.5">{hello}, {firstName}</h1>
             <p className="text-sm md:text-[15px] text-white/85 mt-1.5">
               {rows.length === 0 ? 'No deliveries booked for today yet.'
-                : togo === 0 ? `All ${rows.length} deliveries done today. Nice work.`
+                : togo === 0 ? (by('failed') ? `${done} delivered, ${by('failed')} failed today.` : `All ${rows.length} deliveries done today. Nice work.`)
                 : <>{togo} deliver{togo === 1 ? 'y' : 'ies'} to go{toCollect ? <> · <b className="font-semibold text-white">{compact(toCollect)}</b> to collect</> : null}</>}
             </p>
           </div>
@@ -161,13 +164,13 @@ export default async function TodayPage() {
         </section>
       ) : null}
 
-      <Link href="/settings/woocommerce" className="mt-5 inline-flex items-center gap-2.5 px-3 py-2 rounded-full bg-white border border-[#EBEBEB] text-[13px] text-[#525252]">
+      {admin ? <Link href="/settings/woocommerce" className="mt-5 inline-flex items-center gap-2.5 px-3 py-2 rounded-full bg-white border border-[#EBEBEB] text-[13px] text-[#525252]">
         <span className="relative flex w-2 h-2"><span className="absolute inset-0 rounded-full animate-ping opacity-60" style={{ background: env.wooConfigured() ? '#12B76A' : '#F79009' }} /><span className="relative w-2 h-2 rounded-full" style={{ background: env.wooConfigured() ? '#12B76A' : '#F79009' }} /></span>
         {env.wooConfigured()
           ? <>Website connected · last sync {member.org.wooLastSyncedAt ? timeAgo(member.org.wooLastSyncedAt) : 'not yet'}</>
           : <>Website not connected yet. Set it up in Settings.</>}
         <Icon name="chev" size={14} className="text-[#A3A3A3]" />
-      </Link>
+      </Link> : null}
     </>
   )
 }
@@ -218,14 +221,14 @@ function DeliveryCard({ o, n }: { o: Row; n: number }) {
           <span className="block text-[13px] text-[#525252] mt-0.5">{[a.line1, a.postcode].filter(Boolean).join(', ')} {o.miles != null ? <span className="text-[#A3A3A3] whitespace-nowrap">· {fmtMiles(o.miles)}</span> : null}</span>
           <span className="block text-[13px] text-[#404040] mt-2">{items.map((i) => `${i.quantity}× ${i.description}`).join(', ')}</span>
           <span className="flex items-center gap-2 mt-2.5">
-            {collect ? <span className="text-[15px] font-semibold text-[#B42318] flex items-center gap-1.5"><Icon name="coins" size={17} />Collect {formatPence(o.total_pence)}</span>
+            {collect ? <span className="text-[15px] font-semibold text-[#B42318] flex items-center gap-1.5"><Icon name="coins" size={17} />Collect {formatPence(o.total_pence - (o.paid_pence ?? 0))}</span>
               : <span className="text-[13px] font-medium text-[#067647] flex items-center gap-1.5"><Icon name="check" size={15} strokeWidth={2.4} />{o.payment_status === 'paid' ? 'Paid' : o.payment_plan === 'on_account' ? 'On account' : 'Awaiting payment'} · <span className="num text-[#404040]">{formatPence(o.total_pence)}</span></span>}
           </span>
         </span>
       </Link>
       <div className="flex gap-2 mt-3.5">
         <div className="flex-1 min-w-0">
-          <DeliverButton id={o.id} orderNo={o.order_no} customer={name} signer={o.customers?.company_name ? '' : name} total={o.total_pence} items={itemText}
+          <DeliverButton id={o.id} orderNo={o.order_no} customer={name} signer={o.customers?.company_name ? '' : name} total={o.total_pence - (o.paid_pence ?? 0)} items={itemText}
             address={[a.line1, a.town, a.postcode].filter(Boolean).join(', ')} collect={collect} empties={o.order_items.filter((i) => i.cylinder_option === 'exchange').reduce((n, i) => n + i.quantity, 0)} label="Delivered" icon="check" className="!h-11" />
         </div>
         <a href={phone ? `tel:${phone}` : undefined} aria-label={`Call ${name}`} aria-disabled={!phone} className={`btn2 ib !w-11 !h-11 ${phone ? '' : 'opacity-40 pointer-events-none'}`}><Icon name="phone" size={18} /></a>

@@ -24,7 +24,7 @@ const productSchema = z.object({
   woo_product_id: z.string().trim().max(20).transform((s) => (s ? Number(s) : null)).pipe(z.number().int().positive().nullable()),
   woo_variation_ids: ids,
   description: z.string().trim().max(600).default(''),
-  stock: z.string().trim().max(6).transform((v) => (v === '' ? null : Number(v))).pipe(z.number().int('Stock must be a whole number').min(0).max(99999).nullable()),
+  stock: z.string().trim().max(6).transform((v) => (v === '' ? null : Number(v))).pipe(z.number().int('Stock must be a whole number').min(-99999, 'Stock is too low').max(99999).nullable()),
   low_stock_at: z.coerce.number().int().min(0).max(9999),
   active: z.boolean(),
 })
@@ -41,11 +41,13 @@ export async function saveProduct(_prev: ProductState, form: FormData): Promise<
   })
   if (!p.success) return { error: p.error.issues[0]?.message ?? 'Check the fields' }
   const d = p.data
+  // Orders change the stock while this popup is open: only write it when the person changed the number.
+  const stockTouched = !d.id || g('stock') !== g('stock_was')
   const row = {
     name: d.name, sku: d.sku, category: d.category, size_kg: d.size_kg, is_cylinder: d.category !== 'accessory',
     price_pence: d.price, cost_pence: d.cost, cylinder_charge_pence: d.category === 'accessory' ? 0 : d.cylinder_charge, vat_rate: d.vat_rate,
     woo_product_id: d.woo_product_id, woo_variation_ids: d.woo_variation_ids, description: d.description, active: d.active,
-    stock_qty: d.stock, low_stock_at: d.low_stock_at,
+    ...(stockTouched ? { stock_qty: d.stock } : {}), low_stock_at: d.low_stock_at,
   }
   const supabase = await createClient()
   let id = d.id
@@ -95,9 +97,10 @@ export async function uploadProductImage(form: FormData): Promise<ImageState> {
     const { error } = await supabase.storage.from('product-images').upload(path, file, { contentType: file.type, cacheControl: '31536000', upsert: false })
     if (error) return { error: 'Upload failed. Please try again.' }
     url = supabase.storage.from('product-images').getPublicUrl(path).data.publicUrl
-    await removeStoredImage(supabase, product.image_url)
   }
-  await supabase.from('products').update({ image_url: url }).eq('org_id', member.org.id).eq('id', id.data)
+  const { error: saveErr } = await supabase.from('products').update({ image_url: url }).eq('org_id', member.org.id).eq('id', id.data)
+  if (saveErr) return { error: 'The photo could not be saved. Try again.' }
+  if (!isDemo()) await removeStoredImage(supabase, product.image_url)
   revalidatePath('/products')
   revalidatePath('/orders/new')
   return { ok: true, url }

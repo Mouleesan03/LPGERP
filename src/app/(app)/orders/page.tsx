@@ -1,3 +1,4 @@
+import { formatPostcode, isUkPostcode } from '@/lib/postcode'
 import Link from 'next/link'
 import { requireStaff } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
@@ -25,13 +26,14 @@ export default async function OrdersPage({ searchParams }: { searchParams: SP })
   const member = await requireStaff()
   const supabase = await createClient()
   const tz = member.org.settings.timezone
-  const status = ORDER_STATUSES.some((s) => s.value === sp.status) ? sp.status! : 'open'
   const q = (sp.q ?? '').trim().slice(0, 60)
+  // A search looks through every order, finished ones too, unless a tab was picked.
+  const status = sp.status === 'all' || sp.status === 'open' || ORDER_STATUSES.some((s) => s.value === sp.status) ? sp.status! : q ? 'all' : 'open'
   const page = Math.max(0, Number(sp.page ?? 0) || 0)
 
   let query = supabase.from('orders').select(ORDER_LIST_SELECT, { count: 'exact' }).eq('org_id', member.org.id)
   if (status === 'open') query = query.in('status', ['received', 'assigned', 'out_for_delivery'])
-  else query = query.eq('status', status)
+  else if (status !== 'all') query = query.eq('status', status)
   if (sp.source === 'woocommerce') query = query.eq('source', 'woocommerce')
   const today = todayIn(tz)
   const date = /^\d{4}-\d{2}-\d{2}$/.test(sp.date ?? '') ? sp.date! : ''
@@ -49,7 +51,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: SP })
     const { data: cust } = await supabase.from('customers').select('id').eq('org_id', member.org.id)
       .or(`search.ilike.%${safe.toLowerCase()}%${phone.length > 6 ? `,phone_normalized.ilike.%${phone.replace('+', '')}%` : ''}`).limit(50)
     const ids = (cust ?? []).map((c) => c.id)
-    const ors = [`order_no.ilike.%${safe}%`, `woo_order_number.eq.${safe.replace(/\D/g, '') || '0'}`, `delivery_address->>postcode.ilike.%${safe.toUpperCase()}%`]
+    const ors = [`order_no.ilike.%${safe}%`, `woo_order_number.eq.${safe.replace(/\D/g, '') || '0'}`, `delivery_address->>postcode.ilike.%${isUkPostcode(q) ? formatPostcode(q) : safe.toUpperCase()}%`]
     if (ids.length) ors.push(`customer_id.in.(${ids.join(',')})`)
     query = query.or(ors.join(','))
   }
@@ -72,7 +74,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: SP })
   if (near) orders.sort((a, b) => (a.miles ?? 1e9) - (b.miles ?? 1e9))
 
   // The Assigned tab only shows once there are drivers or assigned orders
-  const tabs = [{ value: 'open', label: 'Open' }, ...ORDER_STATUSES.filter((s) => s.value !== 'assigned' || drivers.length || tabCount.assigned || status === 'assigned').map((s) => ({ value: s.value, label: s.label }))]
+  const tabs = [{ value: 'open', label: 'Open' }, { value: 'all', label: 'All' }, ...ORDER_STATUSES.filter((s) => s.value !== 'assigned' || drivers.length || tabCount.assigned || status === 'assigned').map((s) => ({ value: s.value, label: s.label }))]
   const href = (patch: Record<string, string | undefined>) => {
     const p = new URLSearchParams()
     const merged = { status: sp.status, q: sp.q, source: sp.source, when: sp.when, date: sp.date, check: sp.check, sort: sp.sort, ...patch }
@@ -83,13 +85,13 @@ export default async function OrdersPage({ searchParams }: { searchParams: SP })
 
   return (
     <>
-      <PageHead title="Orders" sub={`${count ?? 0} ${status === 'open' ? 'open' : ORDER_STATUSES.find((s) => s.value === status)?.label.toLowerCase()} orders${sp.source === 'woocommerce' ? ' from the website' : ''}`}>
+      <PageHead title="Orders" sub={`${count ?? 0} ${status === 'all' ? '' : status === 'open' ? 'open' : ORDER_STATUSES.find((s) => s.value === status)?.label.toLowerCase()} orders${sp.source === 'woocommerce' ? ' from the website' : ''}`}>
         <Link href="/orders/new" className="btn hidden desk:inline-flex"><Icon name="plus" size={18} />New order</Link>
       </PageHead>
 
       <div className="flex flex-col lg:flex-row gap-3 mb-4">
         <nav className="seg overflow-x-auto max-w-full" aria-label="Filter by status">
-          {tabs.map((t) => <Link key={t.value} href={href({ status: t.value === 'open' ? undefined : t.value, page: undefined })} aria-current={status === t.value ? 'page' : undefined}>{t.label}{tabCount[t.value] && !['delivered', 'cancelled'].includes(t.value) ? <span className="num text-[11px] font-semibold text-[#737373] bg-black/5 rounded-full px-1.5 min-w-5 text-center">{tabCount[t.value]}</span> : null}</Link>)}
+          {tabs.map((t) => <Link key={t.value} href={href({ status: t.value === 'open' && !q ? undefined : t.value, page: undefined })} aria-current={status === t.value ? 'page' : undefined}>{t.label}{tabCount[t.value] && !['delivered', 'cancelled'].includes(t.value) ? <span className="num text-[11px] font-semibold text-[#737373] bg-black/5 rounded-full px-1.5 min-w-5 text-center">{tabCount[t.value]}</span> : null}</Link>)}
         </nav>
         <form action="/orders" className="relative flex-1 lg:max-w-sm lg:ml-auto">
           {sp.status ? <input type="hidden" name="status" value={sp.status} /> : null}
@@ -113,7 +115,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: SP })
         </div>
       ) : null}
 
-      <BulkBar today={today} admin={member.role === 'owner' || member.role === 'admin'} drivers={drivers.map((d) => ({ id: d.user_id, name: d.full_name }))} />
+      <BulkBar listKey={orders.map((o) => o.id).join()} today={today} admin={member.role === 'owner' || member.role === 'admin'} drivers={drivers.map((d) => ({ id: d.user_id, name: d.full_name }))} />
       {orders.length ? <OrderList orders={orders} tz={tz} selectable /> : <Empty title={q ? 'No matching orders' : 'Nothing here'} body={q ? `Nothing found for “${q}”.` : 'Orders will show here as they come in.'} />}
 
       {(count ?? 0) > PAGE ? (

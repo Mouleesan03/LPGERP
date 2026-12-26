@@ -3,6 +3,7 @@ export function normalizePhone(raw: string | null | undefined): string {
   if (!raw) return ''
   let d = raw.replace(/[^\d+]/g, '')
   if (d.startsWith('00')) d = '+' + d.slice(2)
+  d = d.replace(/^\+?440/, '+44') // "+44 (0)7700…"
   if (d.startsWith('+')) return d
   if (d.startsWith('44')) return '+' + d
   if (d.startsWith('0')) return '+44' + d.slice(1)
@@ -11,7 +12,7 @@ export function normalizePhone(raw: string | null | undefined): string {
 
 /** Digits for a wa.me link: UK numbers become 44…, others are left as typed. */
 export function waNumber(phone: string) {
-  const d = phone.replace(/\D/g, '')
+  const d = phone.replace(/\D/g, '').replace(/^(00)?440?/, '44')
   if (d.startsWith('44')) return d
   if (d.startsWith('0')) return `44${d.slice(1)}`
   return d

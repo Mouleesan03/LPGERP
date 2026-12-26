@@ -14,7 +14,7 @@ export function DateFilter({ value }: { value: string }) {
   return (
     <label className={`pill flex-none !py-1.5 relative cursor-pointer ${value ? '!bg-ink !text-white' : '!bg-white border border-[#E5E5E5] !text-[#404040]'}`}>
       {label}
-      <input type="date" value={value} onChange={(e) => go(e.target.value)} aria-label="Delivery date" className="absolute inset-0 opacity-0 cursor-pointer" />
+      <input type="date" value={value} onChange={(e) => go(e.target.value)} onClick={(e) => { try { e.currentTarget.showPicker() } catch { /* the browser opens it itself */ } }} aria-label="Delivery date" className="absolute inset-0 opacity-0 cursor-pointer" />
     </label>
   )
 }

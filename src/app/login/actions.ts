@@ -14,7 +14,7 @@ export async function signIn(_prev: LoginState, form: FormData): Promise<LoginSt
   const { error } = await supabase.auth.signInWithPassword({ email: parsed.data.email, password: parsed.data.password })
   // Same message for every failure so the form does not reveal which emails exist
   if (error) return { error: 'Email or password is not right.' }
-  const next = parsed.data.next && parsed.data.next.startsWith('/') && !parsed.data.next.startsWith('//') ? parsed.data.next : '/'
+  const next = parsed.data.next && parsed.data.next.startsWith('/') && !/^\/[\\/]/.test(parsed.data.next) ? parsed.data.next : '/'
   redirect(next)
 }
 

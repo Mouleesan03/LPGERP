@@ -10,16 +10,18 @@ export async function GET(request: Request) {
   const member = await requireAdmin()
   const period = parsePeriod(new URL(request.url).searchParams.get('period') ?? undefined)
   const r = await loadReport(member, period)
-  const t = totals(r.orders, r.expenses, r.costs, r.cur)
+  const t = totals(r.orders, r.expenses, r.costs, r.cur, r.refunds)
   const inCur = (d: string | null) => !!d && d >= r.cur.start && d <= r.cur.end
 
   const lines = [
     csvRow(['HertsGas profit and loss', `${r.cur.start} to ${r.cur.end}`]),
-    csvRow(['Sales ex VAT', pounds(t.sales)]),
+    csvRow(['Sales ex VAT', pounds(t.sales + t.refunds)]),
+    ...(t.refunds ? [csvRow(['Refunds ex VAT', pounds(-t.refunds)])] : []),
     csvRow(['Cost of gas and parts', pounds(-t.cost)]),
     csvRow(['Gross profit', pounds(t.gross)]),
     csvRow(['Expenses', pounds(-t.expenses)]),
     csvRow(['Net profit', pounds(t.net)]),
+    ...(t.stock ? [csvRow(['Stock bought (not taken off: cost of gas sold is already counted)', pounds(t.stock)])] : []),
     csvRow(['VAT collected', pounds(t.vat)]),
     '',
     csvRow(['Delivered on', 'Order', 'Customer', 'Postcode', 'Channel', 'Payment', 'Paid', 'Net', 'VAT', 'Total', 'Cost', 'Gross profit']),

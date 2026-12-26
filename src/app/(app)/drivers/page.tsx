@@ -55,7 +55,7 @@ export default async function DriversPage() {
           <p className="sub mt-1.5 max-w-md mx-auto">{manager ? 'Add a driver with their email and a password. They sign in on their phone and see only the jobs you give them.' : 'Ask the owner to add drivers.'}</p>
         </div>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[repeat(auto-fit,minmax(340px,1fr))]">
           {drivers.map((d) => {
             const s = stat(d.user_id)
             return (
@@ -74,16 +74,16 @@ export default async function DriversPage() {
                   <div className="rounded-xl bg-[#F7F7F8] p-2"><span className="block num text-base font-semibold whitespace-nowrap">{formatPence(s.card)}</span><span className="cap">Card</span></div>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <Link href={`/deliveries?driver=${d.user_id}`} className="btn2 !h-9 text-sm flex-1"><Icon name="route" size={16} />Their run</Link>
+                  <Link href={`/deliveries?driver=${d.user_id}`} className="btn2 !h-10 text-sm flex-1"><Icon name="route" size={16} />Their run</Link>
                   {manager ? <ResetPasswordButton userId={d.user_id} name={d.full_name} /> : null}
                   {manager ? (
                     <form action={setActive}>
                       <input type="hidden" name="user_id" value={d.user_id} /><input type="hidden" name="active" value={d.active ? '0' : '1'} />
-                      <SubmitButton className="btn2 !h-9 text-sm">{d.active ? 'Switch off' : 'Switch on'}</SubmitButton>
+                      <SubmitButton className="btn2 !h-10 text-sm">{d.active ? 'Switch off' : 'Switch on'}</SubmitButton>
                     </form>
                   ) : null}
                   {isDemo() && d.active ? (
-                    <form action={demoViewAs}><input type="hidden" name="user_id" value={d.user_id} /><SubmitButton className="btn2 !h-9 text-sm"><Icon name="eye" size={16} />View as</SubmitButton></form>
+                    <form action={demoViewAs}><input type="hidden" name="user_id" value={d.user_id} /><SubmitButton className="btn2 !h-10 text-sm"><Icon name="eye" size={16} />View as</SubmitButton></form>
                   ) : null}
                 </div>
               </article>
@@ -97,14 +97,14 @@ export default async function DriversPage() {
           <h2 className="h2 px-4 md:px-5 pt-4 pb-2">Office team</h2>
           <ul className="divide-y divide-[#F1F1F2]">
             {staff.map((m) => (
-              <li key={m.user_id} className={`px-4 md:px-5 py-3 flex items-center gap-3 ${m.active ? '' : 'opacity-60'}`}>
+              <li key={m.user_id} className={`px-4 md:px-5 py-3 flex flex-wrap items-center gap-3 ${m.active ? '' : 'opacity-60'}`}>
                 <Avatar name={m.full_name} />
                 <div className="flex-1 min-w-0"><div className="font-medium truncate">{m.full_name}{m.user_id === member.userId ? <span className="cap"> · you</span> : null}</div><div className="cap truncate">{m.email || '–'}</div></div>
                 <span className="pill" style={{ background: '#F4F4F5', color: '#525252' }}>{ROLE[m.role]}</span>
                 {m.role !== 'owner' && m.user_id !== member.userId ? (
-                  <span className="hidden sm:flex gap-2">
+                  <span className="flex gap-2 max-sm:w-full max-sm:pl-11">
                     <ResetPasswordButton userId={m.user_id} name={m.full_name} />
-                    <form action={setActive}><input type="hidden" name="user_id" value={m.user_id} /><input type="hidden" name="active" value={m.active ? '0' : '1'} /><SubmitButton className="btn2 !h-9 text-sm">{m.active ? 'Switch off' : 'Switch on'}</SubmitButton></form>
+                    <form action={setActive}><input type="hidden" name="user_id" value={m.user_id} /><input type="hidden" name="active" value={m.active ? '0' : '1'} /><SubmitButton className="btn2 !h-10 text-sm">{m.active ? 'Switch off' : 'Switch on'}</SubmitButton></form>
                   </span>
                 ) : null}
               </li>

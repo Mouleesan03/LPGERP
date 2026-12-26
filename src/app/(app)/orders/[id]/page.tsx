@@ -5,7 +5,8 @@ import { z } from 'zod'
 import { requireStaff } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
 import { formatPence } from '@/lib/money'
-import { formatDateTime } from '@/lib/dates'
+import { formatDateTime, todayIn } from '@/lib/dates'
+import { addDays } from '@/lib/reports'
 import { statusMeta } from '@/lib/status'
 import { env } from '@/lib/env'
 import { mapsLink, waLink } from '@/lib/phone'
@@ -20,6 +21,7 @@ import { businessDetails } from '@/lib/invoice/business'
 import { documentTitle } from '@/lib/invoice/pdf'
 import { DELIVERY_SLOTS, paymentMethodLabel } from '@/lib/payments'
 import { DeliverButton, FailButton, InvoiceShare, MarkPaidButton } from './order-actions'
+import { RefundButton, UndoDelivered } from './money-back'
 import { DriverPick } from './driver-pick'
 import { driversOf } from '@/lib/team'
 import { EditItemsButton, type EditProduct } from './edit-items'
@@ -35,13 +37,15 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const supabase = await createClient()
   const tz = member.org.settings.timezone
 
-  const [{ data: o }, { data: events }, { data: catalogue }] = await Promise.all([
+  const [{ data: o }, { data: events }, { data: catalogue }, { data: pays }] = await Promise.all([
     supabase.from('orders').select('*, customers ( id, customer_no, first_name, last_name, company_name, phone, email, is_trade_account ), order_items ( id, description, quantity, cylinder_option, unit_price_pence, cylinder_charge_pence, vat_rate, line_total_pence, product_id )').eq('org_id', member.org.id).eq('id', id).maybeSingle(),
     supabase.from('order_events').select('id, type, from_status, to_status, note, created_at').eq('order_id', id).order('created_at', { ascending: false }).limit(30),
     supabase.from('products').select('id, name, category, size_kg, is_cylinder, price_pence, cylinder_charge_pence, image_url').eq('org_id', member.org.id).eq('active', true).order('sort_order'),
+    supabase.from('payments').select('amount_pence, received_at').eq('org_id', member.org.id).eq('order_id', id),
   ])
   if (!o) notFound()
   const a = (o.delivery_address ?? {}) as Addr
+  const today = todayIn(tz), tomorrow = addDays(today, 1)
   const name = customerName(o.customers)
   const drivers = (await driversOf(member.org.id)).map((d) => ({ id: d.user_id, name: d.full_name }))
   // "Assigned" (a driver) shows once the business has drivers or the order has one.
@@ -71,6 +75,13 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const docTitle = documentTitle(o)
   const method = paymentMethodLabel(o.payment_method, o.payment_method_title)
   const paid = o.payment_status === 'paid'
+  const due = Math.max(0, o.total_pence - (o.paid_pence ?? 0)) // still to pay
+  const refund = o.status === 'cancelled' ? o.paid_pence ?? 0 : Math.max(0, (o.paid_pence ?? 0) - o.total_pence)
+  const manager = member.role === 'owner' || member.role === 'admin'
+  const given = o.refunded_pence ?? 0 // refunded on delivered goods
+  const canRefund = refund + (o.status === 'delivered' ? Math.max(0, Math.min(o.paid_pence ?? 0, o.total_pence) - given) : 0)
+  // Money recorded at the same moment as the delivery
+  const door = o.delivered_at ? (pays ?? []).filter((p) => Date.parse(p.received_at) === Date.parse(o.delivered_at)).reduce((x, p) => x + p.amount_pence, 0) : 0
   const itemLines = o.order_items.filter((i: { product_id: string | null; description: string }) => !isDeliveryLine(i)).map((i: { quantity: number; description: string; cylinder_option: string | null }) => `${i.quantity} × ${i.description}${i.cylinder_option === 'new' ? ' (new cylinder)' : i.cylinder_option === 'exchange' ? ' (collect empty)' : ''}`)
 
   // Empties: each exchange cylinder should come back with an empty one
@@ -78,7 +89,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const emptiesShort = o.status === 'delivered' && o.empties_back != null && o.empties_back < emptiesExpected
   const completedBy = o.completed_by ? drivers.find((d) => d.id === o.completed_by)?.name : undefined
   const deliverProps = {
-    id: o.id, empties: emptiesExpected, orderNo: o.order_no, customer: name, signer: o.customers?.company_name ? '' : name, total: o.total_pence, items: itemLines,
+    id: o.id, empties: emptiesExpected, orderNo: o.order_no, customer: name, signer: o.customers?.company_name ? '' : name, total: due, items: itemLines,
     address: [a.line1, a.line2, a.town, a.postcode].filter(Boolean).join(', '), collect: !paid && o.payment_plan === 'driver_collects',
   }
   const phone = o.customers?.phone ?? ''
@@ -107,7 +118,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
       {created && o.status === 'received' ? <div role="status" className="card px-4 py-3 mb-4 flex items-center gap-3 !bg-[#ECFDF3] !border-[#ABEFC6] text-[#067647] text-sm"><Icon name="check" size={18} />Order created. <Link href="/orders/new" className="font-semibold underline ml-auto">Take another order</Link></div> : null}
       {o.has_unmapped_items ? <div className="card px-4 py-3 mb-4 flex items-center gap-3 !bg-[#FFFAEB] !border-[#FEDF89] text-[#B54708] text-sm"><Icon name="alert" size={18} /><span className="flex-1">Website item not linked to a product.</span><Link href="/products" className="font-semibold underline whitespace-nowrap">Fix</Link></div> : null}
 
-      <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_300px] lg:grid-cols-[minmax(0,1fr)_340px] items-start">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-[minmax(0,1fr)_300px] lg:grid-cols-[minmax(0,1fr)_340px] items-start">
         <div className="flex flex-col gap-4 min-w-0">
           <section className="card overflow-hidden">
             <div className="px-4 md:px-5 pt-4 pb-2 flex items-center"><h2 className="h2 flex-1">Items</h2>{['received', 'assigned', 'failed'].includes(o.status) ? <EditItemsButton orderId={o.id} items={o.order_items.filter((i: { product_id: string | null; description: string }) => !isDeliveryLine(i))} products={(catalogue ?? []) as EditProduct[]} /> : null}</div>
@@ -171,7 +182,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
               {(events ?? []).map((e) => (
                 <li key={e.id} className="flex gap-3 text-sm">
                   <span className="dot mt-1.5" style={{ background: e.to_status ? statusMeta(e.to_status).dot : '#A3A3A3' }} />
-                  <span className="flex-1">{e.type === 'status' ? <>Status changed to <b className="font-semibold">{statusMeta(e.to_status!).label}</b></> : e.type === 'created' ? 'Order created' : e.type === 'payment' ? 'Payment recorded' : e.type === 'edited' ? 'Order changed' : e.type === 'note' ? 'Website' : e.type}{e.note ? <span className="block cap">{e.note}</span> : null}</span>
+                  <span className="flex-1">{e.type === 'status' ? <>Status changed to <b className="font-semibold">{statusMeta(e.to_status!).label}</b></> : e.type === 'created' ? 'Order created' : e.type === 'payment' ? 'Payment recorded' : e.type === 'refund' ? 'Refund recorded' : e.type === 'edited' ? 'Order changed' : e.type === 'note' ? 'Website' : e.type}{e.note ? <span className="block cap">{e.note}</span> : null}</span>
                   <span className="cap whitespace-nowrap">{formatDateTime(e.created_at, tz)}</span>
                 </li>
               ))}
@@ -204,20 +215,21 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
             {drivers.length || o.driver_id ? <DriverPick id={o.id} driverId={o.driver_id} drivers={drivers} locked={['delivered', 'cancelled'].includes(o.status)} /> : null}
             {o.status === 'out_for_delivery' ? <DeliverButton {...deliverProps} label="Delivered" icon="check" /> : primary ? (
               <div className="flex flex-col gap-2">
-                <form action={setOrderStatus}><input type="hidden" name="id" value={o.id} /><input type="hidden" name="status" value={primary.to} /><SubmitButton className="btn w-full"><Icon name={primary.icon} size={18} />{primary.label}</SubmitButton></form>
+                <form action={setOrderStatus}><input type="hidden" name="id" value={o.id} /><input type="hidden" name="status" value={primary.to} />{o.status === 'failed' ? <label className="block mb-2"><span className="lbl">New delivery date</span><input className="inp" type="date" name="date" min={today} defaultValue={tomorrow} required /></label> : null}<SubmitButton className="btn w-full"><Icon name={primary.icon} size={18} />{primary.label}</SubmitButton></form>
                 {o.status === 'received' || o.status === 'assigned' ? <DeliverButton {...deliverProps} secondary label="Already delivered" icon="check" /> : null}
               </div>
             ) : <p className="text-sm font-medium text-[#067647] flex items-center justify-center gap-1.5 py-1"><Icon name="check" size={16} strokeWidth={2.4} />Delivered{o.delivered_at ? ` · ${formatDateTime(o.delivered_at, tz)}` : ''}{completedBy ? ` · by ${completedBy}` : ''}</p>}
+            {o.status === 'delivered' && !given ? <UndoDelivered id={o.id} orderNo={o.order_no} today={today} date={o.delivery_date ?? today} door={door} driver={drivers.find((d) => d.id === o.driver_id)?.name ?? (o.driver_id ? 'the driver' : '')} /> : null}
             {o.status === 'delivered' && emptiesExpected && o.empties_back != null ? (
               <p className={`text-sm mt-2 px-3 py-2.5 rounded-2xl flex items-center gap-2 ${emptiesShort ? 'bg-[#FFFAEB] text-[#B54708] font-semibold' : 'bg-[#F7F7F8] text-[#525252]'}`}>
                 <Icon name={emptiesShort ? 'alert' : 'repeat'} size={16} />Empties back: {o.empties_back} of {emptiesExpected}{emptiesShort ? ' · missing: charge new cylinder?' : ''}
               </p>
             ) : null}
             {canFail || canCancel || canStepBack ? (
-              <div className="grid grid-cols-3 gap-2 mt-3">
-                {canStepBack ? <form action={setOrderStatus}><input type="hidden" name="id" value={o.id} /><input type="hidden" name="status" value={STEPS[stepIndex - 1]} /><SubmitButton className={mini} pendingText="…" label={`Back to ${statusMeta(STEPS[stepIndex - 1]).label.toLowerCase()}`}><Icon name="undo" size={18} />Undo</SubmitButton></form> : <span />}
-                {canFail ? <FailButton id={o.id} orderNo={o.order_no} customer={name} className={`${mini} !text-[#B42318]`} /> : <span />}
-                {canCancel ? <form action={setOrderStatus}><input type="hidden" name="id" value={o.id} /><input type="hidden" name="status" value="cancelled" /><ConfirmButton message={`Cancel order ${o.order_no}? The customer will not get a delivery.`} className={mini}><Icon name="ban" size={18} />Cancel</ConfirmButton></form> : <span />}
+              <div className="grid grid-flow-col auto-cols-fr gap-2 mt-3">
+                {canStepBack ? <form action={setOrderStatus}><input type="hidden" name="id" value={o.id} /><input type="hidden" name="status" value={STEPS[stepIndex - 1]} /><SubmitButton className={mini} pendingText="…" label={`Back to ${statusMeta(STEPS[stepIndex - 1]).label.toLowerCase()}`}><Icon name="undo" size={18} />Undo</SubmitButton></form> : null}
+                {canFail ? <FailButton id={o.id} orderNo={o.order_no} customer={name} className={`${mini} !text-[#B42318]`} /> : null}
+                {canCancel ? <form action={setOrderStatus}><input type="hidden" name="id" value={o.id} /><input type="hidden" name="status" value="cancelled" /><ConfirmButton message={`Cancel order ${o.order_no}? The customer will not get a delivery.${o.paid_pence ? ` ${formatPence(o.paid_pence)} is already paid: remember to refund it.` : ''}`} className={mini}><Icon name="ban" size={18} />Cancel</ConfirmButton></form> : null}
               </div>
             ) : null}
           </section>
@@ -230,8 +242,11 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                 <div className="num text-xl font-semibold leading-tight">{formatPence(o.total_pence)}</div>
                 <div className={`text-[13px] font-medium truncate ${paid ? 'text-[#067647]' : o.payment_plan === 'on_account' ? 'text-[#1849A9]' : 'text-[#B42318]'}`}>{paid ? (method || 'Paid') : o.paid_pence > 0 ? `${formatPence(o.paid_pence)} paid · ${formatPence(o.total_pence - o.paid_pence)} left` : o.payment_plan === 'on_account' ? 'On account' : o.payment_plan === 'prepaid' ? 'Awaiting payment' : 'Collect on delivery'}{paid && o.paid_at ? <span className="text-[#A3A3A3] font-normal"> · {formatDateTime(o.paid_at, tz)}</span> : null}</div>
               </div>
-              {!paid ? <MarkPaidButton id={o.id} total={o.total_pence} /> : null}
+              {!paid && o.status !== 'cancelled' ? <MarkPaidButton id={o.id} total={due} /> : null}
+              {manager && canRefund ? <RefundButton id={o.id} max={canRefund} suggest={refund} paidBy={o.payment_method ?? ''} delivered={o.status === 'delivered' && !refund} /> : null}
             </div>
+            {given ? <p className="text-sm mt-3 px-3 py-2.5 rounded-2xl bg-[#F7F7F8] text-[#525252] font-medium flex items-center gap-2"><Icon name="undo" size={16} className="flex-none" />{formatPence(given)} refunded</p> : null}
+            {refund ? <p className="text-sm mt-3 px-3 py-2.5 rounded-2xl bg-[#FFFAEB] text-[#B54708] font-medium flex items-center gap-2"><Icon name="alert" size={16} className="flex-none" />{formatPence(refund)} to refund to the customer</p> : null}
           </section>
 
           {o.status !== 'cancelled' ? (

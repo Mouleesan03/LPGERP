@@ -8,7 +8,7 @@ import { businessDetails } from '@/lib/invoice/business'
 
 export const metadata = { title: 'My jobs' }
 
-/** The driver's own screen: phone first, read only, just their jobs. */
+/** The driver's own screen: phone first, just their jobs. */
 export default async function DriverLayout({ children }: { children: React.ReactNode }) {
   const member = await requireDriver()
   const office = businessDetails(member.org).phone
@@ -20,12 +20,12 @@ export default async function DriverLayout({ children }: { children: React.React
         {isDemo() ? <form action={demoViewAs}><button className="btn2 !h-10 text-sm"><Icon name="back" size={16} />Back to office</button></form> : null}
         {office ? <a href={`tel:${office}`} className="btn2 !h-10 text-sm"><Icon name="phone" size={16} />Office</a> : null}
       </header>
+      <AutoRefresh />
       {children}
       <footer className="mt-8 pt-4 border-t border-[#E5E5E5] flex items-center gap-3">
         <span className="cap flex-1">Signed in as {member.fullName}</span>
         <form action={signOut}><button className="btn2 !h-10 text-sm"><Icon name="logout" size={16} />Sign out</button></form>
       </footer>
-      <AutoRefresh />
     </div>
   )
 }

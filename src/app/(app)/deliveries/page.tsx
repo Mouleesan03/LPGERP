@@ -1,3 +1,4 @@
+import { VanList } from './van-list'
 import Link from 'next/link'
 import { requireStaff } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
@@ -14,7 +15,7 @@ import { DeliverButton } from '../orders/[id]/order-actions'
 import { DriverChip, Miles } from '../order-row'
 import { driversOf, firstName } from '@/lib/team'
 import { milesFor, nearestRoute } from '@/lib/geo'
-import { depotFrom, fmtMiles, isDeliveryLine } from '@/lib/delivery'
+import { depotFrom, fmtMiles, isDeliveryLine, slotRank } from '@/lib/delivery'
 import { moveOverdueToToday, startRun } from './actions'
 
 export const metadata = { title: 'Delivery run' }
@@ -22,19 +23,17 @@ export const metadata = { title: 'Delivery run' }
 type Addr = { name?: string; company?: string; line1?: string; line2?: string; town?: string; postcode?: string; access_notes?: string }
 type Stop = {
   id: string; order_no: string; status: string; delivery_date: string; delivery_slot: string; delivery_notes: string
-  payment_plan: string; payment_status: string; total_pence: number; delivery_address: Addr | null
+  payment_plan: string; payment_status: string; total_pence: number; paid_pence?: number | null; delivery_address: Addr | null
   customers: { first_name: string; last_name: string; company_name: string; phone: string } | null
   order_items: { description: string; quantity: number; cylinder_option: string | null; product_id: string | null }[]
   address_id: string | null; customer_addresses: { lat: number | null; lng: number | null } | null
   driver_id: string | null
   failed_reason: string | null; empties_back: number | null; delivered_at: string | null; completed_by: string | null; signed_name: string | null
 }
-const SELECT = 'id, order_no, status, driver_id, failed_reason, empties_back, delivered_at, completed_by, signed_name, delivery_date, delivery_slot, delivery_notes, payment_plan, payment_status, total_pence, delivery_address, customers ( first_name, last_name, company_name, phone ), order_items ( description, quantity, cylinder_option, product_id ), address_id, customer_addresses ( lat, lng )'
+const SELECT = 'id, order_no, status, driver_id, failed_reason, empties_back, delivered_at, completed_by, signed_name, delivery_date, delivery_slot, delivery_notes, payment_plan, payment_status, total_pence, paid_pence, delivery_address, customers ( first_name, last_name, company_name, phone ), order_items ( description, quantity, cylinder_option, product_id ), address_id, customer_addresses ( lat, lng )'
 const OPEN = ['received', 'assigned', 'out_for_delivery']
 const backOf = (o: { order_items: { quantity: number; cylinder_option: string | null }[] }) => o.order_items.filter((i) => i.cylinder_option === 'exchange').reduce((n, i) => n + i.quantity, 0)
 
-/** Morning stops first, then afternoon, evening, any time. */
-const slotRank = (s: string) => (/morning|am\b/i.test(s) ? 0 : /afternoon|pm\b/i.test(s) ? 1 : /evening/i.test(s) ? 2 : 3)
 
 export default async function DeliveriesPage({ searchParams }: { searchParams: Promise<{ date?: string; driver?: string }> }) {
   const sp = await searchParams
@@ -43,10 +42,11 @@ export default async function DeliveriesPage({ searchParams }: { searchParams: P
   const today = todayIn(tz)
   const date = /^\d{4}-\d{2}-\d{2}$/.test(sp.date ?? '') ? sp.date! : today
   const supabase = await createClient()
-  const [{ data: day }, { data: late }] = await Promise.all([
+  const [{ data: day, error: dayErr }, { data: late }] = await Promise.all([
     supabase.from('orders').select(SELECT).eq('org_id', member.org.id).eq('delivery_date', date).in('status', [...OPEN, 'delivered', 'failed']),
     date === today ? supabase.from('orders').select('id', { count: 'exact' }).eq('org_id', member.org.id).lt('delivery_date', today).in('status', OPEN) : Promise.resolve({ data: [] }),
   ])
+  if (dayErr) throw new Error('Could not load the delivery run')
   const drivers = await driversOf(member.org.id)
   const everyone = ((day ?? []) as unknown as Stop[]).map((o) => ({ ...o, order_items: o.order_items.filter((i) => !isDeliveryLine(i)) }))
   // One driver's run (or the jobs nobody has yet)
@@ -79,7 +79,7 @@ export default async function DeliveriesPage({ searchParams }: { searchParams: P
     load.set(i.description, l)
   }
   const loadRows = [...load.entries()].sort((a, b) => b[1].qty - a[1].qty)
-  const toCollect = togo.filter((o) => o.payment_status !== 'paid' && o.payment_plan === 'driver_collects').reduce((a, o) => a + o.total_pence, 0)
+  const toCollect = togo.filter((o) => o.payment_status !== 'paid' && o.payment_plan === 'driver_collects').reduce((a, o) => a + o.total_pence - (o.paid_pence ?? 0), 0)
   const empties = loadRows.reduce((a, [, l]) => a + l.exchange, 0)
   const depot = member.org.settings.depot_postcode || 'HP1 3BP'
   const routes = routeLinks(depot, togo.map((o) => o.delivery_address ?? {}))
@@ -136,16 +136,16 @@ export default async function DeliveriesPage({ searchParams }: { searchParams: P
                       <span className="block text-[13px] text-[#525252] mt-0.5">{[a.company && a.company !== name ? a.company : '', a.line1, a.town].filter(Boolean).join(', ')} <b className="font-semibold text-ink whitespace-nowrap">{a.postcode}</b> {geo.get(o)?.miles != null ? <span className="text-[#A3A3A3] whitespace-nowrap">· {fmtMiles(geo.get(o)?.miles)}</span> : null}</span>
                       {notes.length ? <span className="mt-2 flex items-start gap-1.5 text-[13px] text-[#B54708] bg-[#FFFAEB] rounded-lg px-2 py-1.5"><Icon name="alert" size={14} className="mt-0.5 flex-none" /><span className="whitespace-pre-line">{notes.join('\n')}</span></span> : null}
                       <span className="block text-[13px] text-[#404040] mt-2">{o.order_items.map((i) => `${i.quantity}× ${i.description}`).join(', ')}{empties ? <span className="text-[#737373]"> · {empties} empt{empties === 1 ? 'y' : 'ies'} back</span> : null}</span>
-                      <span className="flex items-center gap-2 mt-2.5">
-                        {collect ? <span className="text-[15px] font-semibold text-[#B42318] flex items-center gap-1.5"><Icon name="coins" size={17} />Collect {formatPence(o.total_pence)}</span>
+                      <span className="flex flex-wrap items-center gap-2 mt-2.5 [&>*]:whitespace-nowrap">
+                        {collect ? <span className="text-[15px] font-semibold text-[#B42318] flex items-center gap-1.5"><Icon name="coins" size={17} />Collect {formatPence(o.total_pence - (o.paid_pence ?? 0))}</span>
                           : <span className="text-[13px] font-medium text-[#067647] flex items-center gap-1.5"><Icon name="check" size={15} strokeWidth={2.4} />{o.payment_status === 'paid' ? 'Paid' : o.payment_plan === 'on_account' ? 'On account' : 'Awaiting payment'} · <span className="num text-[#404040]">{formatPence(o.total_pence)}</span></span>}
-                        <span className="ml-auto flex items-center gap-1.5">{!who && driverName(o.driver_id) ? <DriverChip name={driverName(o.driver_id)} /> : null}<span className="cap num">{o.order_no}</span></span>
+                        <span className="ml-auto flex items-center gap-1.5">{!who && driverName(o.driver_id) ? <DriverChip name={driverName(o.driver_id)} /> : null}<span className="cap num whitespace-nowrap">{o.order_no}</span></span>
                       </span>
                     </span>
                   </Link>
                   <div className="flex gap-2 mt-3.5">
                     <div className="flex-1 min-w-0">
-                      <DeliverButton id={o.id} orderNo={o.order_no} customer={name} signer={o.customers?.company_name ? '' : name} total={o.total_pence} items={items}
+                      <DeliverButton id={o.id} orderNo={o.order_no} customer={name} signer={o.customers?.company_name ? '' : name} total={o.total_pence - (o.paid_pence ?? 0)} items={items}
                         address={[a.line1, a.line2, a.town, a.postcode].filter(Boolean).join(', ')} collect={collect} empties={backOf(o)} label="Delivered" icon="check" className="!h-12" />
                     </div>
                     <a href={mapsLink(a)} target="_blank" rel="noopener noreferrer" aria-label={`Navigate to ${a.postcode ?? name}`} title="Navigate" className="btn2 ib !w-12 !h-12"><Icon name="pin" size={19} /></a>
@@ -172,14 +172,14 @@ export default async function DeliveriesPage({ searchParams }: { searchParams: P
               {routes.map((r, i) => <a key={r} href={r} target="_blank" rel="noopener noreferrer" className="btn2 w-full mb-2"><Icon name="pin" size={17} />{routes.length > 1 ? `Route part ${i + 1}` : 'Open route in Google Maps'}</a>)}
               <p className="cap flex items-start gap-1.5"><Icon name="flame" size={13} className="mt-0.5 flex-none text-[#C2410C]" />From {depot}, morning first, then nearest next.{totalMiles ? ` Furthest ${fmtMiles(totalMiles)}.` : ''}</p>
             </section>
-            <section className="card p-4 md:p-5">
-              <h2 className="h2 mb-3 flex items-center gap-2"><Icon name="box" size={18} className="text-[#A3A3A3]" />Load the van</h2>
-              <ul className="flex flex-col gap-2 text-sm">
+            <VanList>
+              <summary className="h2 flex items-center gap-2 cursor-pointer md:cursor-default list-none"><Icon name="box" size={18} className="text-[#A3A3A3]" />Load the van<span className="cap font-normal ml-auto">{loadRows.reduce((a, [, l]) => a + l.qty, 0)} items</span><Icon name="chev" size={16} className="md:hidden text-[#A3A3A3] rotate-90" /></summary>
+              <ul className="flex flex-col gap-2 text-sm mt-3">
                 {loadRows.map(([d, l]) => (
                   <li key={d} className="flex items-baseline gap-2"><span className="num font-semibold w-8">{l.qty}×</span><span className="flex-1 min-w-0">{d}{l.fresh ? <span className="block cap">{l.fresh} new cylinder{l.fresh === 1 ? '' : 's'}{l.exchange ? `, ${l.exchange} exchange` : ''}</span> : null}</span></li>
                 ))}
               </ul>
-            </section>
+            </VanList>
           </aside>
         </div>
       ) : (

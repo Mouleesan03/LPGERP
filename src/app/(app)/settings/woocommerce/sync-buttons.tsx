@@ -8,7 +8,7 @@ function ActionButton({ fn, label, icon, primary }: { fn: () => Promise<SyncStat
   const [state, action, pending] = useActionState<SyncState, FormData>(() => fn(), undefined)
   return (
     <form action={action} className="flex flex-col gap-2">
-      <button className={primary ? 'btn' : 'btn2'} disabled={pending}><Icon name={icon} size={18} className={pending ? 'animate-spin' : ''} />{pending ? 'Working…' : label}</button>
+      <button className={`${primary ? 'btn' : 'btn2'} w-full max-sm:!px-1.5 max-sm:!gap-1.5 max-sm:text-[13px] whitespace-nowrap`} disabled={pending}><Icon name={icon} size={18} className={pending ? 'animate-spin' : ''} />{pending ? 'Working…' : label}</button>
       {state?.message ? <p role="status" className={`text-[13px] ${state.ok ? 'text-[#067647]' : 'text-[#B42318]'}`}>{state.message}</p> : null}
     </form>
   )

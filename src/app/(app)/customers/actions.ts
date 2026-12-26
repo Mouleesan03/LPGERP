@@ -85,6 +85,8 @@ export async function deleteCustomer(_prev: DeleteCustomerState, form: FormData)
   const supabase = createAdminClient()
   const { count } = await supabase.from('orders').select('id', { count: 'exact', head: true }).eq('org_id', member.org.id).eq('customer_id', id.data)
   if (count) return { error: `This customer has ${count} order${count === 1 ? '' : 's'}. Delete those orders first.` }
+  const { count: money } = await supabase.from('payments').select('id', { count: 'exact', head: true }).eq('org_id', member.org.id).eq('customer_id', id.data)
+  if (money) return { error: 'This customer has payments recorded, so they cannot be deleted.' }
   const { error } = await supabase.from('customers').delete().eq('org_id', member.org.id).eq('id', id.data)
   if (error) return { error: 'Could not delete the customer.' }
   revalidatePath('/customers')
@@ -109,6 +111,8 @@ export async function mergeCustomers(_prev: MergeState, form: FormData): Promise
     db.from('customers').select('*, customer_addresses ( id, line1, postcode )').eq('org_id', org).eq('id', drop.data).maybeSingle(),
   ])
   if (!k || !d) return { error: 'Customer not found.' }
+  // Any step that fails stops the merge before the other record is deleted.
+  const must = async (q: PromiseLike<{ error: { message: string } | null }>) => { const { error } = await q; if (error) throw new Error(error.message) }
   try {
     // Addresses: the same address already on the kept customer is reused; others move across.
     const key = (a: { line1: string; postcode: string }) => `${a.line1.trim().toLowerCase()}|${a.postcode.replace(/\s+/g, '').toUpperCase()}`
@@ -116,25 +120,29 @@ export async function mergeCustomers(_prev: MergeState, form: FormData): Promise
     for (const a of d.customer_addresses as { id: string; line1: string; postcode: string }[]) {
       const same = have.get(key(a))
       if (same) {
-        await db.from('orders').update({ address_id: same }).eq('org_id', org).eq('address_id', a.id)
-        await db.from('customer_addresses').delete().eq('org_id', org).eq('id', a.id)
+        await must(db.from('orders').update({ address_id: same }).eq('org_id', org).eq('address_id', a.id))
+        await must(db.from('customer_addresses').delete().eq('org_id', org).eq('id', a.id))
       } else {
-        await db.from('customer_addresses').update({ customer_id: k.id, is_default: false }).eq('org_id', org).eq('id', a.id)
+        await must(db.from('customer_addresses').update({ customer_id: k.id, is_default: false }).eq('org_id', org).eq('id', a.id))
       }
     }
-    await db.from('orders').update({ customer_id: k.id }).eq('org_id', org).eq('customer_id', d.id)
+    await must(db.from('orders').update({ customer_id: k.id }).eq('org_id', org).eq('customer_id', d.id))
+    await must(db.from('payments').update({ customer_id: k.id }).eq('org_id', org).eq('customer_id', d.id)) // account statement
 
     // Blank details on the kept record are filled from the other one.
     const fill: Record<string, unknown> = {}
     for (const f of ['first_name', 'last_name', 'company_name', 'phone', 'delivery_instructions', 'internal_notes'] as const) if (!k[f] && d[f]) fill[f] = d[f]
+    // Different notes on both records: keep both. A second phone or email goes into the notes too.
+    const extra = [k.internal_notes && d.internal_notes !== k.internal_notes ? d.internal_notes : '', k.phone && d.phone && normalizePhone(d.phone) !== normalizePhone(k.phone) ? `Other phone: ${d.phone}` : '', k.email && d.email && d.email !== k.email ? `Other email: ${d.email}` : ''].filter(Boolean)
+    if (extra.length) fill.internal_notes = [k.internal_notes || fill.internal_notes, ...extra].filter(Boolean).join('\n').slice(0, 2000)
     if (!k.email && d.email) fill.email = d.email
     if (d.is_trade_account && !k.is_trade_account) fill.is_trade_account = true
     if (k.woo_customer_id == null && d.woo_customer_id != null) {
-      await db.from('customers').update({ woo_customer_id: null }).eq('org_id', org).eq('id', d.id)
+      await must(db.from('customers').update({ woo_customer_id: null }).eq('org_id', org).eq('id', d.id))
       fill.woo_customer_id = d.woo_customer_id
     }
     if (fill.phone) fill.phone_normalized = normalizePhone(String(fill.phone))
-    if (Object.keys(fill).length) await db.from('customers').update(fill).eq('org_id', org).eq('id', k.id)
+    if (Object.keys(fill).length) await must(db.from('customers').update(fill).eq('org_id', org).eq('id', k.id))
 
     const { error } = await db.from('customers').delete().eq('org_id', org).eq('id', d.id)
     if (error) throw new Error(error.message)

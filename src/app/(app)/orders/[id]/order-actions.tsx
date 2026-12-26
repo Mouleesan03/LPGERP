@@ -1,9 +1,10 @@
 'use client'
 import { useActionState, useEffect, useRef, useState, useSyncExternalStore, useTransition } from 'react'
-import { useRouter } from 'next/navigation'
+import { unstable_rethrow, useRouter } from 'next/navigation'
 import { waNumber } from '@/lib/phone'
 import { Icon } from '@/components/ui/icon'
 import { Modal } from '@/components/ui/modal'
+import { keepTyped } from '@/lib/keep-typed'
 import { MANUAL_METHODS, PAYMENT_METHODS } from '@/lib/payments'
 import { confirmDelivery, failDelivery, markPaid, type DeliveryState } from './actions'
 import { driverDelivered, driverFailed } from '@/app/driver/actions'
@@ -12,6 +13,14 @@ import { driverDelivered, driverFailed } from '@/app/driver/actions'
 const FAIL_REASONS: [string, string][] = [['not_home', 'Customer not home'], ['no_access', 'No access / gate locked'], ['unsafe', 'Unsafe to leave'], ['dog', 'Dog / safety problem'], ['refused', 'Customer refused'], ['wrong_address', 'Wrong address'], ['out_of_stock', 'Ran out of stock on van'], ['other', 'Other']]
 
 const gbp = (p: number) => new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }).format(p / 100)
+
+/** No signal at the door must never lose the signature: keep the popup open and say so. */
+const offlineSafe = (fn: (prev: DeliveryState, fd: FormData) => Promise<DeliveryState>) => async (prev: DeliveryState, fd: FormData): Promise<DeliveryState> => {
+  try { return await fn(prev, fd) } catch (e) {
+    unstable_rethrow(e)
+    return { error: 'No signal. Nothing is lost: move to a better spot and tap again.' }
+  }
+}
 
 // ───────────────────────── Signature pad ─────────────────────────
 
@@ -99,13 +108,16 @@ export function DeliverButton({ id, orderNo, customer, signer, address, items, t
   id: string; orderNo: string; customer: string; signer: string; address: string; items: string[]; total: number; collect: boolean; empties?: number; as?: 'office' | 'driver'; secondary?: boolean; label?: string; icon?: 'pen' | 'check'; className?: string
 }) {
   const [open, setOpen] = useState(false)
+  const [tried, setTried] = useState(false)
+  const [note, setNote] = useState('')
   const [sig, setSig] = useState('')
   const [notPresent, setNotPresent] = useState(false)
   const [name, setName] = useState(signer)
   const [collected, setCollected] = useState<string>('')
   const [back, setBack] = useState(empties)
   const [state, action, pending] = useActionState<DeliveryState, FormData>(async (prev, fd) => {
-    const r = await (as === 'driver' ? driverDelivered : confirmDelivery)(prev, fd)
+    const r = await offlineSafe(as === 'driver' ? driverDelivered : confirmDelivery)(prev, fd)
+    setTried(true)
     if (r?.ok) setOpen(false)
     return r
   }, undefined)
@@ -114,17 +126,20 @@ export function DeliverButton({ id, orderNo, customer, signer, address, items, t
   // After an error (e.g. the job was moved to another driver) closing the popup reloads the list
   const close = () => { setOpen(false); if (state?.error) router.refresh() }
   const missing = collect && !collected ? 'Choose payment' : ''
+  // Every opening starts clean, so one customer's signature or payment can never land on another order.
+  const start = () => { setSig(''); setSigning(false); setNotPresent(false); setName(signer); setCollected(''); setBack(empties); setNote(''); setTried(false); setOpen(true) }
+  const error = tried ? state?.error : undefined
 
   return (
     <>
-      <button type="button" className={`${secondary ? 'btn2' : 'btn'} w-full ${className}`} onClick={() => setOpen(true)}><Icon name={icon} size={18} />{label}</button>
+      <button type="button" className={`${secondary ? 'btn2' : 'btn'} w-full ${className}`} onClick={start}><Icon name={icon} size={18} />{label}</button>
       <Modal open={open} onClose={() => !pending && close()} size="md" title="Confirm delivery" subtitle={`${orderNo} · ${customer}`}
         footer={<>
-          {state?.error ? <span role="alert" className="text-sm text-[#B42318] w-full md:flex-1">{state.error}</span> : missing ? <span className="cap w-full md:flex-1">{missing}</span> : <span className="hidden md:block md:flex-1" />}
+          {error ? <span role="alert" className="text-sm text-[#B42318] w-full md:flex-1">{error}</span> : missing ? <span className="cap w-full md:flex-1">{missing}</span> : <span className="hidden md:block md:flex-1" />}
           <button type="button" className="btn2 flex-1 md:flex-none" onClick={close} disabled={pending}>Cancel</button>
           <button form={`deliver-${id}`} className="btn flex-1 md:flex-none md:min-w-[170px]" disabled={pending || !!missing}><Icon name="check" size={18} />{pending ? 'Saving…' : 'Confirm delivery'}</button>
         </>}>
-        <form id={`deliver-${id}`} action={action} className="flex flex-col gap-4">
+        <form id={`deliver-${id}`} onSubmit={keepTyped(action)} className="flex flex-col gap-4">
           <input type="hidden" name="id" value={id} />
           <input type="hidden" name="signature" value={notPresent || !signing ? '' : sig} />
           <input type="hidden" name="collected" value={collected === 'none' ? '' : collected} />
@@ -167,7 +182,7 @@ export function DeliverButton({ id, orderNo, customer, signer, address, items, t
           ) : (
             <button type="button" onClick={() => setSigning(true)} className="flex items-center justify-center gap-2 h-12 rounded-2xl border border-dashed border-[#D4D4D4] text-sm font-semibold text-[#525252] hover:bg-[#FAFAFA]"><Icon name="pen" size={17} />Add customer signature (optional)</button>
           )) : null}
-          <label><span className="lbl">{notPresent ? 'Left where?' : 'Note (optional)'}</span><input className="inp" name="note" placeholder={notPresent ? 'e.g. Side gate' : 'e.g. Left with neighbour'} maxLength={300} /></label>
+          <label><span className="lbl">{notPresent ? 'Left where?' : 'Note (optional)'}</span><input className="inp" name="note" value={note} onChange={(e) => setNote(e.target.value)} placeholder={notPresent ? 'e.g. Side gate' : 'e.g. Left with neighbour'} maxLength={300} /></label>
           <label className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#FAFAFA] border border-[#F1F1F2] cursor-pointer">
             <span className="text-sm font-semibold">Customer not in</span>
             <input type="checkbox" name="not_present" checked={notPresent} onChange={(e) => setNotPresent(e.target.checked)} className="w-5 h-5 accent-[#C2410C]" />
@@ -182,9 +197,11 @@ export function DeliverButton({ id, orderNo, customer, signer, address, items, t
 
 export function FailButton({ id, orderNo, customer, as = 'office', className = '', label = 'Failed' }: { id: string; orderNo: string; customer: string; as?: 'office' | 'driver'; className?: string; label?: string }) {
   const [open, setOpen] = useState(false)
+  const [tried, setTried] = useState(false)
   const [reason, setReason] = useState('')
   const [state, action, pending] = useActionState<DeliveryState, FormData>(async (prev, fd) => {
-    const r = await (as === 'driver' ? driverFailed : failDelivery)(prev, fd)
+    const r = await offlineSafe(as === 'driver' ? driverFailed : failDelivery)(prev, fd)
+    setTried(true)
     if (r?.ok) setOpen(false)
     return r
   }, undefined)
@@ -193,14 +210,14 @@ export function FailButton({ id, orderNo, customer, as = 'office', className = '
   const close = () => { setOpen(false); if (state?.error) router.refresh() }
   return (
     <>
-      <button type="button" className={className} onClick={() => setOpen(true)} aria-label="Delivery failed"><Icon name="alert" size={18} />{label}</button>
+      <button type="button" className={className} onClick={() => { setReason(''); setTried(false); setOpen(true) }} aria-label="Delivery failed"><Icon name="alert" size={18} />{label}</button>
       <Modal open={open} onClose={() => !pending && close()} size="sm" title="Could not deliver" subtitle={`${orderNo} · ${customer}`}
         footer={<>
-          {state?.error ? <span role="alert" className="text-sm text-[#B42318] w-full">{state.error}</span> : null}
+          {tried && state?.error ? <span role="alert" className="text-sm text-[#B42318] w-full">{state.error}</span> : null}
           <button type="button" className="btn2 flex-1" onClick={close} disabled={pending}>Back</button>
           <button form={`fail-${id}`} className="btn flex-1 !bg-none !bg-[#B42318]" disabled={pending || !reason}>{pending ? 'Saving…' : 'Save as failed'}</button>
         </>}>
-        <form id={`fail-${id}`} action={action} className="flex flex-col gap-4">
+        <form id={`fail-${id}`} onSubmit={keepTyped(action)} className="flex flex-col gap-4">
           <input type="hidden" name="id" value={id} />
           <input type="hidden" name="reason" value={reason} />
           <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Reason">
@@ -222,19 +239,22 @@ export function FailButton({ id, orderNo, customer, as = 'office', className = '
 export function MarkPaidButton({ id, total }: { id: string; total: number }) {
   const [open, setOpen] = useState(false)
   const [method, setMethod] = useState<string>('cash')
+  const [error, setError] = useState('')
   const [pending, start] = useTransition()
   return (
     <>
-      <button type="button" className="btn2 text-sm" onClick={() => setOpen(true)}>Mark paid</button>
+      <button type="button" className="btn2 text-sm" onClick={() => { setError(''); setOpen(true) }}>Mark paid</button>
       <Modal open={open} onClose={() => !pending && setOpen(false)} size="sm" title="Record payment" subtitle={gbp(total)}
         footer={<>
           <button type="button" className="btn2 flex-1" onClick={() => setOpen(false)}>Cancel</button>
           <button form={`paid-${id}`} className="btn flex-1" disabled={pending}>{pending ? 'Saving…' : 'Save payment'}</button>
         </>}>
-        <form id={`paid-${id}`} onSubmit={(e) => { e.preventDefault(); const fd = new FormData(e.currentTarget); start(async () => { await markPaid(fd); setOpen(false) }) }}>
+        <form id={`paid-${id}`} onSubmit={(e) => { e.preventDefault(); const fd = new FormData(e.currentTarget); start(async () => {
+          try { const r = await markPaid(fd); if (r.error) setError(r.error); else setOpen(false) } catch (err) { unstable_rethrow(err); setError('No connection. Try again.') }
+        }) }}>
           <input type="hidden" name="id" value={id} />
           <input type="hidden" name="method" value={method} />
-          
+          {error ? <p role="alert" className="text-sm text-[#B42318] mb-3">{error}</p> : null}
           <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Payment method">
             {MANUAL_METHODS.map((m) => (
               <button key={m} type="button" role="radio" aria-checked={method === m} onClick={() => setMethod(m)}

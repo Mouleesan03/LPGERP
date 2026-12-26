@@ -6,7 +6,12 @@ self.addEventListener('fetch', (e) => {
   const req = e.request
   if (req.method !== 'GET' || req.mode !== 'navigate') return
   const url = new URL(req.url)
-  if (url.origin !== location.origin || url.pathname !== '/driver') return
+  if (url.origin !== location.origin || !['/', '/driver'].includes(url.pathname)) return
+  // The home-screen icon opens '/': with no signal, show the driver's saved jobs if there are any.
+  if (url.pathname === '/') {
+    e.respondWith(fetch(req).catch(async () => (await caches.match('/driver')) || Response.error()))
+    return
+  }
   e.respondWith(
     fetch(req)
       .then((res) => {

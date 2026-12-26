@@ -4,18 +4,18 @@ import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { Icon, type IconName } from '@/components/ui/icon'
 
-const ACTIONS: { href: string; label: string; icon: IconName; key: string }[] = [
-  { href: '/orders/new', label: 'New order', icon: 'plus', key: 'N' },
-  { href: '/customers/new', label: 'Add customer', icon: 'customers', key: 'C' },
-  { href: '/deliveries', label: "Today's delivery run", icon: 'planning', key: 'D' },
-  { href: '/orders?status=received', label: 'Orders not started yet', icon: 'orders', key: 'O' },
-  { href: '/reports', label: 'Reports: profit and loss', icon: 'report', key: 'R' },
-  { href: '/settings/woocommerce', label: 'Website sync', icon: 'sync', key: 'W' },
-  { href: '/settings/business', label: 'Business details', icon: 'file', key: 'B' },
+const ACTIONS: { href: string; label: string; icon: IconName; admin?: boolean }[] = [
+  { href: '/orders/new', label: 'New order', icon: 'plus' },
+  { href: '/customers/new', label: 'Add customer', icon: 'customers' },
+  { href: '/deliveries', label: "Today's delivery run", icon: 'planning' },
+  { href: '/orders?status=received', label: 'Orders not started yet', icon: 'orders' },
+  { href: '/reports', label: 'Reports: profit and loss', icon: 'report', admin: true },
+  { href: '/settings/woocommerce', label: 'Website sync', icon: 'sync', admin: true },
+  { href: '/settings/business', label: 'Business details', icon: 'file', admin: true },
 ]
 
 /** ⌘K / Ctrl+K: search orders and customers or jump to an action. */
-export function CommandPalette() {
+export function CommandPalette({ admin }: { admin: boolean }) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState('')
@@ -49,8 +49,8 @@ export function CommandPalette() {
           ) : (
             <>
               <div className="cap font-semibold px-2.5 pt-2 pb-1">Quick actions</div>
-              {ACTIONS.map((a) => (
-                <Link key={a.href} href={a.href} onClick={() => setOpen(false)} className="flex items-center gap-3 p-2.5 rounded-xl text-sm font-medium hover:bg-[#F4F4F5]"><Icon name={a.icon} size={18} />{a.label}<span className="kbd ml-auto">{a.key}</span></Link>
+              {ACTIONS.filter((a) => admin || !a.admin).map((a) => (
+                <Link key={a.href} href={a.href} onClick={() => setOpen(false)} className="flex items-center gap-3 p-2.5 rounded-xl text-sm font-medium hover:bg-[#F4F4F5]"><Icon name={a.icon} size={18} />{a.label}</Link>
               ))}
             </>
           )}

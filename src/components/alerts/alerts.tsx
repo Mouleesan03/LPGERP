@@ -1,6 +1,7 @@
 'use client'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import { createPortal } from 'react-dom'
 import { createContext, use, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { Icon } from '@/components/ui/icon'
@@ -32,6 +33,14 @@ function chime(ctx: AudioContext) {
 export function AlertsProvider({ orgId, initial, demo = false, children }: { orgId: string; initial: Notice[]; demo?: boolean; children: React.ReactNode }) {
   const router = useRouter()
   const [items, setItems] = useState<Notice[]>(initial)
+  // Fresh rows from the server (e.g. after the iPad slept) join the list; a tap to read here is kept.
+  const [seen, setSeen] = useState(initial)
+  if (initial !== seen) {
+    setSeen(initial)
+    const local = new Map(items.map((n) => [n.id, n]))
+    const ids = new Set(initial.map((n) => n.id))
+    setItems([...items.filter((n) => !ids.has(n.id)), ...initial.map((n) => ({ ...n, read_at: n.read_at ?? local.get(n.id)?.read_at ?? null }))].sort((a, b) => Number(b.id) - Number(a.id)).slice(0, 30))
+  }
   const [toasts, setToasts] = useState<Notice[]>([])
   const stored = useSyncExternalStore(noopSubscribe, readAlertsPref, () => false)
   const [turnedOn, setEnabled] = useState(false)
@@ -51,9 +60,9 @@ export function AlertsProvider({ orgId, initial, demo = false, children }: { org
 
   useEffect(() => {
     // Browsers only allow sound after a tap: unlock audio on the first interaction.
-    const unlock = () => { if (localStorage.getItem('hg-alerts') === 'on') { audio.current ??= new AudioContext(); void audio.current.resume() } }
-    window.addEventListener('pointerdown', unlock, { once: true })
-    return () => window.removeEventListener('pointerdown', unlock)
+    const unlock = () => { if (localStorage.getItem('hg-alerts') === 'on' && audio.current?.state !== 'running') { audio.current ??= new AudioContext(); void audio.current.resume() } }
+    window.addEventListener('click', unlock)
+    return () => window.removeEventListener('click', unlock)
   }, [])
 
   const receive = useCallback((n: Notice) => {
@@ -62,8 +71,10 @@ export function AlertsProvider({ orgId, initial, demo = false, children }: { org
     setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== n.id)), 9000)
     if (localStorage.getItem('hg-alerts') === 'on' && audio.current) chime(audio.current)
     if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
-      const sys = new Notification(n.title, { body: n.body, icon: '/icon.svg', tag: `hg-${n.id}` })
-      sys.onclick = () => { window.focus(); if (n.link) router.push(n.link) }
+      try {
+        const sys = new Notification(n.title, { body: n.body, icon: '/icon.svg', tag: `hg-${n.id}` })
+        sys.onclick = () => { window.focus(); if (n.link) router.push(n.link) }
+      } catch { /* Android Chrome does not allow this: the toast and bell still show */ }
     }
     router.refresh()
   }, [router])
@@ -135,6 +146,12 @@ const ago = (ts: string) => {
 export function Bell({ variant = 'icon' }: { variant?: 'icon' | 'center' }) {
   const ctx = use(AlertsContext)
   const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (!open) return
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    window.addEventListener('keydown', esc)
+    return () => window.removeEventListener('keydown', esc)
+  }, [open])
   if (!ctx) return null
   return (
     <div className="relative">
@@ -149,18 +166,18 @@ export function Bell({ variant = 'icon' }: { variant?: 'icon' | 'center' }) {
           {ctx.unread ? <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-[#C2410C] text-white text-[11px] font-bold flex items-center justify-center border-2 border-white">{ctx.unread > 9 ? '9+' : ctx.unread}</span> : null}
         </button>
       )}
-      {open ? (
+      {open ? createPortal(
         <>
           <button type="button" aria-label="Close notifications" className={`fixed inset-0 z-40 cursor-default ${variant === 'center' ? 'bg-black/25 backdrop-blur-[2px]' : ''}`} onClick={() => setOpen(false)} />
           <div role="dialog" aria-label="Notifications" className={variant === 'center'
             ? 'glass-rim rim-sm pop-in fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[min(440px,calc(100vw-32px))]'
-            : 'glass-rim rim-sm pop-in fixed left-3 right-3 top-[calc(64px+env(safe-area-inset-top))] sm:absolute sm:left-auto sm:right-0 sm:top-full z-50 sm:mt-2 sm:w-[380px] origin-top-right'}>
+            : 'glass-rim rim-sm pop-in fixed left-3 right-3 top-[calc(64px+env(safe-area-inset-top))] sm:left-auto sm:right-5 z-50 sm:w-[380px] origin-top-right'}>
            <div className="sheet">
             <div className="flex items-center justify-between px-4 py-3 border-b border-[#F1F1F2]">
               <span className="h2">Notifications</span>
               <span className="flex items-center gap-1">
                 <button type="button" className="text-sm font-semibold text-[#C2410C] px-2 h-9" onClick={ctx.markAll}>Mark all read</button>
-                {variant === 'center' ? <button type="button" aria-label="Close" onClick={() => setOpen(false)} className="w-9 h-9 rounded-full hover:bg-[#F4F4F5] flex items-center justify-center text-[#737373]"><Icon name="x" size={18} /></button> : null}
+                <button type="button" aria-label="Close" onClick={() => setOpen(false)} className="w-10 h-10 rounded-full hover:bg-[#F4F4F5] flex items-center justify-center text-[#737373]"><Icon name="x" size={18} /></button>
               </span>
             </div>
             {!ctx.enabled ? (
@@ -181,8 +198,7 @@ export function Bell({ variant = 'icon' }: { variant?: 'icon' | 'center' }) {
             </div>
            </div>
           </div>
-        </>
-      ) : null}
+        </>, document.body) : null}
     </div>
   )
 }

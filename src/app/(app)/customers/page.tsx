@@ -1,3 +1,4 @@
+import { formatPostcode, isUkPostcode } from '@/lib/postcode'
 import Link from 'next/link'
 import { requireStaff } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
@@ -25,11 +26,12 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
     const digits = safe.replace(/\D/g, '')
     const ors = [`search.ilike.%${safe}%`]
     if (digits.length >= 6) ors.push(`phone_normalized.ilike.%${digits.replace(/^0/, '')}%`)
-    const { data: byPc } = await supabase.from('customer_addresses').select('customer_id').eq('org_id', member.org.id).ilike('postcode', `${safe.toUpperCase()}%`).limit(50)
+    const { data: byPc } = await supabase.from('customer_addresses').select('customer_id').eq('org_id', member.org.id).ilike('postcode', `${isUkPostcode(q) ? formatPostcode(q) : safe.toUpperCase()}%`).limit(50)
     if (byPc?.length) ors.push(`id.in.(${[...new Set(byPc.map((r) => r.customer_id))].join(',')})`)
     query = query.or(ors.join(','))
   }
-  const { data, count } = await query.order('created_at', { ascending: false }).range(page * PAGE, page * PAGE + PAGE - 1)
+  const { data, count, error } = await query.order('created_at', { ascending: false }).range(page * PAGE, page * PAGE + PAGE - 1)
+  if (error) throw new Error('Could not load customers')
   const rows = data ?? []
   const { data: balances } = rows.length ? await supabase.from('customer_balances').select('customer_id, order_count, total_spent_pence, last_order_at').in('customer_id', rows.map((r) => r.id)) : { data: [] }
   const bal = new Map((balances ?? []).map((b) => [b.customer_id, b]))
@@ -69,8 +71,8 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
       )}
       {(count ?? 0) > PAGE ? (
         <div className="flex justify-center gap-2 mt-5">
-          {page > 0 ? <Link className="btn2" href={`/customers?page=${page - 1}${q ? `&q=${encodeURIComponent(q)}` : ''}`}>Previous</Link> : null}
-          {(page + 1) * PAGE < (count ?? 0) ? <Link className="btn2" href={`/customers?page=${page + 1}${q ? `&q=${encodeURIComponent(q)}` : ''}`}>Next</Link> : null}
+          {page > 0 ? <Link className="btn2" href={`/customers?page=${page - 1}${sp.type ? `&type=${encodeURIComponent(sp.type)}` : ''}${q ? `&q=${encodeURIComponent(q)}` : ''}`}>Previous</Link> : null}
+          {(page + 1) * PAGE < (count ?? 0) ? <Link className="btn2" href={`/customers?page=${page + 1}${sp.type ? `&type=${encodeURIComponent(sp.type)}` : ''}${q ? `&q=${encodeURIComponent(q)}` : ''}`}>Next</Link> : null}
         </div>
       ) : null}
     </>

@@ -42,3 +42,6 @@ export const depotFrom = (s: { depot_lat?: number; depot_lng?: number } | null |
 export const fmtMiles = (m: number | null | undefined) => (m == null ? '' : m < 10 ? `${m.toFixed(1)} mi` : `${Math.round(m)} mi`)
 export const DELIVERY_LINE = 'Delivery charge'
 export const isDeliveryLine = (i: { product_id?: string | null; description: string }) => !i.product_id && i.description === DELIVERY_LINE
+
+/** Order of the day's time slots: morning, afternoon, evening, then any time ("Evening (after 5pm)" is evening, not afternoon). */
+export const slotRank = (s?: string | null) => (/evening/i.test(s ?? '') ? 2 : /morning|am\b|before/i.test(s ?? '') ? 0 : /afternoon|pm\b/i.test(s ?? '') ? 1 : 3)

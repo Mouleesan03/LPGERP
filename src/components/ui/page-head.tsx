@@ -32,7 +32,7 @@ export function DetailHead({ back, title, badges, sub, lead, actions }: { back: 
     <header className="mb-4 md:mb-5">
       <div className="flex items-center gap-2 min-h-10">
         <Link href={back.href} className="inline-flex items-center gap-1 h-10 pr-2 -ml-1.5 rounded-xl text-sm font-semibold text-[#737373] hover:text-[#0A0A0A]">
-          <Icon name="back" size={20} />{back.label}
+          <Icon name="back" size={20} /><span className="max-[389px]:sr-only">{back.label}</span>
         </Link>
         <span className="flex-1" />
         {actions ? <div className="flex items-center gap-2 [&_.btn]:!h-10 [&_.btn2]:!h-10 [&_.ib]:!w-10">{actions}</div> : null}

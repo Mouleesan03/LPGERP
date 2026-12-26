@@ -41,11 +41,11 @@ export function BusinessForm({ initial, sampleUrl }: { initial: Biz; sampleUrl: 
           {field('company_no', 'Company number', 'file', { placeholder: '12345678' })}
           {field('bank', 'Bank details', 'card', { placeholder: 'HertsGas Ltd · Sort 00-00-00 · Acc 00000000', span: true, hint: 'Shown on unpaid invoices' })}
         </section>
-        <div className="flex items-center gap-3 sticky bottom-[92px] md:bottom-4 -mx-2 px-3 py-2 rounded-2xl glass">
+        <div className="flex items-center gap-3 pt-4 border-t border-[#F1F1F2]">
           {state?.error ? <span role="alert" className="text-sm text-[#B42318] flex-1">{state.error}</span>
             : state?.ok && !dirty ? <span role="status" className="text-sm text-[#067647] flex-1 flex items-center gap-1.5"><Icon name="check" size={16} />Saved</span>
-            : <span className="flex-1" />}
-          <button className="btn min-w-[130px]" disabled={pending || (!dirty && !state?.error)}>{pending ? 'Saving…' : 'Save'}</button>
+            : <span className="flex-1 max-sm:hidden" />}
+          <button className="btn min-w-[130px] max-sm:flex-1" disabled={pending || (!dirty && !state?.error)}>{pending ? 'Saving…' : 'Save'}</button>
         </div>
       </form>
 

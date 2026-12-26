@@ -7,7 +7,7 @@ import { Avatar, customerName, PaymentPill, SourceBadge, SourceIcon, StatusPill 
 
 export type OrderListItem = {
   id: string; order_no: string; status: string; source: string; payment_plan: string; payment_status: string
-  delivery_date: string | null; delivery_slot?: string; total_pence: number; created_at: string; has_unmapped_items: boolean
+  delivery_date: string | null; delivery_slot?: string; total_pence: number; paid_pence?: number | null; created_at: string; has_unmapped_items: boolean
   delivery_address: { postcode?: string; town?: string } | null
   customers: { first_name: string; last_name: string; company_name: string; phone: string } | null
   order_items: { description: string; quantity: number; product_id?: string | null; cylinder_option?: string | null }[]
@@ -19,18 +19,18 @@ export type OrderListItem = {
 }
 
 export const ORDER_LIST_SELECT =
-  'id, order_no, status, driver_id, source, payment_plan, payment_status, delivery_date, delivery_slot, total_pence, created_at, has_unmapped_items, address_id, delivery_address, customers ( first_name, last_name, company_name, phone ), order_items ( description, quantity, product_id, cylinder_option ), customer_addresses ( lat, lng )'
+  'id, order_no, status, driver_id, source, payment_plan, payment_status, delivery_date, delivery_slot, total_pence, paid_pence, created_at, has_unmapped_items, address_id, delivery_address, customers ( first_name, last_name, company_name, phone ), order_items ( description, quantity, product_id, cylinder_option ), customer_addresses ( lat, lng )'
 
 const itemsText = (o: OrderListItem) => o.order_items.filter((i) => !isDeliveryLine(i)).map((i) => `${i.quantity}× ${i.description}`).join(', ')
 
 /** Table on iPad/desktop, stacked cards on phone. */
 export function OrderList({ orders, tz, selectable = false }: { orders: OrderListItem[]; tz: string; selectable?: boolean }) {
-  const tick = (o: OrderListItem) => selectable ? <input type="checkbox" form="bulk" name="ids" value={o.id} aria-label={`Tick ${o.order_no}`} className="relative z-10 w-5 h-5 accent-[#C2410C] cursor-pointer flex-none" /> : null
+  const tick = (o: OrderListItem) => selectable ? <label className="relative z-10 flex-none w-11 h-11 -m-3 flex items-center justify-center cursor-pointer"><input type="checkbox" form="bulk" name="ids" value={o.id} aria-label={`Tick ${o.order_no}`} className="w-5 h-5 accent-[#C2410C] cursor-pointer" /></label> : null
   return (
     <>
       <div className="card overflow-hidden hidden md:block">
-        <table className="w-full">
-          <thead><tr>{selectable ? <th className="th w-10"><span className="sr-only">Tick</span></th> : null}<th className="th">Order</th><th className="th">Customer</th><th className="th hidden lg:table-cell">Items</th><th className="th">Delivery</th><th className="th">Status</th><th className="th text-right">Total</th></tr></thead>
+        <table className="w-full max-lg:[&_.td]:px-2.5 max-lg:[&_.th]:px-2.5">
+          <thead><tr>{selectable ? <th className="th w-10"><span className="sr-only">Tick</span></th> : null}<th className="th">Order</th><th className="th">Customer</th><th className="th hidden xl:table-cell">Items</th><th className="th">Delivery</th><th className="th">Status</th><th className="th text-right">Total</th></tr></thead>
           <tbody>
             {orders.map((o) => {
               const name = customerName(o.customers)
@@ -38,10 +38,10 @@ export function OrderList({ orders, tz, selectable = false }: { orders: OrderLis
                 <tr key={o.id} className="hover:bg-[#FAFAFA] relative">
                   {selectable ? <td className="td !pr-0">{tick(o)}</td> : null}
                   <td className="td"><Link href={`/orders/${o.id}`} className="font-semibold num after:absolute after:inset-0">{o.order_no}</Link><div className="mt-1 flex gap-1"><SourceBadge source={o.source} />{o.has_unmapped_items ? <span className="src" style={{ background: '#FFFAEB', color: '#B54708' }}>CHECK</span> : null}</div></td>
-                  <td className="td"><div className="flex items-center gap-2.5"><Avatar name={name} /><div className="min-w-0"><div className="font-medium truncate">{name}</div><div className="cap flex items-center gap-1.5 whitespace-nowrap"><span className="truncate">{o.delivery_address?.postcode ?? ''} {o.delivery_address?.town ?? ''}</span><Miles m={o.miles} /></div></div></div></td>
-                  <td className="td hidden lg:table-cell max-w-[260px]"><span className="block truncate text-[#525252]">{itemsText(o)}</span></td>
+                  <td className="td"><div className="flex items-center gap-2.5"><span className="hidden lg:block"><Avatar name={name} /></span><div className="min-w-0 max-w-[150px] lg:max-w-[230px]"><div className="font-medium truncate">{name}</div><div className="cap flex items-center gap-1.5 whitespace-nowrap"><span className="truncate">{o.delivery_address?.postcode ?? ''} {o.delivery_address?.town ?? ''}</span><Miles m={o.miles} /></div></div></div></td>
+                  <td className="td hidden xl:table-cell max-w-[240px]"><span className="block truncate text-[#525252]">{itemsText(o)}</span></td>
                   <td className="td whitespace-nowrap">{formatDay(o.delivery_date, tz)}{slotShort(o.delivery_slot) ? <span className="block cap">{slotShort(o.delivery_slot)}</span> : null}</td>
-                  <td className="td"><div className="flex flex-col items-start gap-1"><StatusPill status={o.status} /><PaymentPill plan={o.payment_plan} status={o.payment_status} />{o.driver ? <DriverChip name={o.driver} /> : null}</div></td>
+                  <td className="td"><div className="flex flex-wrap items-center gap-1"><StatusPill status={o.status} /><PaymentPill plan={o.payment_plan} status={o.payment_status} short />{o.driver ? <DriverChip name={o.driver} /> : null}</div></td>
                   <td className="td text-right num font-semibold">{formatPence(o.total_pence)}</td>
                 </tr>
               )
@@ -56,7 +56,7 @@ export function OrderList({ orders, tz, selectable = false }: { orders: OrderLis
             <div key={o.id} className="card p-3.5 relative active:scale-[.99] transition-transform">
               <div className="flex items-center gap-2">{tick(o)}<SourceIcon source={o.source} /><Link href={`/orders/${o.id}`} className="font-semibold truncate after:absolute after:inset-0">{name}</Link><span className="ml-auto num font-semibold">{formatPence(o.total_pence)}</span></div>
               <div className="cap mt-1 flex items-center gap-1.5 min-w-0"><span className="num font-medium text-[#525252] flex-none">{o.order_no}</span><span className="flex-none">· {o.delivery_address?.postcode}</span><Miles m={o.miles} /><span className="truncate">· {itemsText(o)}</span></div>
-              <div className="mt-2.5 flex items-center gap-1.5"><StatusPill status={o.status} /><PaymentPill plan={o.payment_plan} status={o.payment_status} short />{o.driver ? <DriverChip name={o.driver} /> : null}{o.has_unmapped_items ? <span className="src" style={{ background: '#FFFAEB', color: '#B54708' }}>CHECK</span> : null}<span className="cap ml-auto font-medium whitespace-nowrap">{formatDay(o.delivery_date, tz)}{slotShort(o.delivery_slot) ? ` · ${slotShort(o.delivery_slot)}` : ''}</span></div>
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5"><StatusPill status={o.status} /><PaymentPill plan={o.payment_plan} status={o.payment_status} short />{o.driver ? <DriverChip name={o.driver} /> : null}{o.has_unmapped_items ? <span className="src" style={{ background: '#FFFAEB', color: '#B54708' }}>CHECK</span> : null}<span className="cap ml-auto font-medium whitespace-nowrap">{formatDay(o.delivery_date, tz)}{slotShort(o.delivery_slot) ? ` · ${slotShort(o.delivery_slot)}` : ''}</span></div>
             </div>
           )
         })}

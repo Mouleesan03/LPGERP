@@ -1,4 +1,4 @@
-import { requireStaff } from '@/lib/auth'
+import { isManager, requireStaff } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
 import { signOut } from '@/app/login/actions'
 import { Sidebar, TabBar, TopBar } from '@/components/shell/nav'
@@ -18,12 +18,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <AlertsProvider orgId={member.org.id} initial={(notices ?? []) as Notice[]} demo={isDemo()}>
       <div className="flex min-h-dvh">
         <Sidebar orgName={member.org.name} userName={member.fullName} role={member.role} newOrders={newOrders ?? 0} signOut={signOut} demo={isDemo()} bell={<Bell variant="center" />} />
-        <main className="flex-1 min-w-0 px-4 pt-0 pb-[112px] md:px-5 desk:px-6 desk:pt-6 desk:pb-12">
+        <main className="flex-1 min-w-0 px-4 pt-0 pb-[calc(112px+env(safe-area-inset-bottom))] md:px-5 desk:px-6 desk:pt-6 desk:pb-12">
           <TopBar orgName={member.org.name} userName={member.fullName} role={member.role} signOut={signOut} bell={<Bell />} demo={isDemo()} />
           <div className="max-w-[1280px] mx-auto">{children}</div>
         </main>
         <TabBar newOrders={newOrders ?? 0} />
-        <CommandPalette />
+        <CommandPalette admin={isManager(member.role)} />
       </div>
     </AlertsProvider>
   )

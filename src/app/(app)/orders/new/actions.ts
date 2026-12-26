@@ -1,4 +1,5 @@
 'use server'
+import { formatPostcode as fmtPc, isUkPostcode as isPc } from '@/lib/postcode'
 import { syncOrderToWebsite } from '@/lib/woo/write'
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
@@ -28,7 +29,7 @@ export async function searchCustomers(q: string): Promise<FoundCustomer[]> {
   const digits = safe.replace(/\D/g, '')
   const ors = [`search.ilike.%${safe}%`]
   if (digits.length >= 6) ors.push(`phone_normalized.ilike.%${digits.replace(/^0/, '')}%`)
-  const { data: byAddr } = await supabase.from('customer_addresses').select('customer_id').eq('org_id', member.org.id).ilike('postcode', `${safe.toUpperCase()}%`).limit(20)
+  const { data: byAddr } = await supabase.from('customer_addresses').select('customer_id').eq('org_id', member.org.id).ilike('postcode', `${isPc(term.data) ? fmtPc(term.data) : safe.toUpperCase()}%`).limit(20)
   if (byAddr?.length) ors.push(`id.in.(${byAddr.map((a) => a.customer_id).join(',')})`)
   const { data } = await supabase.from('customers').select(CUSTOMER_PICK).eq('org_id', member.org.id).or(ors.join(',')).limit(8)
   return (data ?? []) as FoundCustomer[]

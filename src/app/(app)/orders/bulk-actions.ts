@@ -7,6 +7,7 @@ import { pushProducts, syncOrderToWebsite, trashWooOrders, writeBackOn } from '@
 import { after } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { assignOrders } from '@/lib/assign'
+import { PAYMENT_METHODS } from '@/lib/payments'
 
 export type BulkState = { ok?: boolean; message?: string } | undefined
 
@@ -15,19 +16,20 @@ const schema = z.object({
   action: z.enum(['out_for_delivery', 'delivered', 'date', 'cancelled', 'delete', 'delete_web', 'driver']),
   date: z.string().optional(),
   driver: z.string().optional(),
+  collected: z.enum(['', 'cash', 'card']).default(''),
 })
 
 // Which orders each action may touch, so a bulk click never undoes finished work.
 const FROM: Record<string, string[]> = {
   out_for_delivery: ['received', 'assigned'],
-  delivered: ['received', 'assigned', 'out_for_delivery', 'failed'],
+  delivered: ['received', 'assigned', 'out_for_delivery'],
   cancelled: ['received', 'assigned', 'out_for_delivery', 'failed'],
   date: ['received', 'assigned', 'out_for_delivery', 'failed'],
 }
 
 export async function bulkOrders(_prev: BulkState, form: FormData): Promise<BulkState> {
   const member = await requireStaff()
-  const p = schema.safeParse({ ids: form.getAll('ids').map(String), action: form.get('action'), date: String(form.get('date') ?? '') || undefined, driver: String(form.get('driver') ?? '') })
+  const p = schema.safeParse({ ids: [...new Set(form.getAll('ids').map(String))], collected: String(form.get('collected') ?? ''), action: form.get('action'), date: String(form.get('date') ?? '') || undefined, driver: String(form.get('driver') ?? '') })
   if (!p.success) return { ok: false, message: p.error.issues[0]?.message ?? 'Check the selection' }
   const { ids, action, date } = p.data
   if (action === 'date' && !z.iso.date().safeParse(date).success) return { ok: false, message: 'Pick a delivery date' }
@@ -42,21 +44,28 @@ export async function bulkOrders(_prev: BulkState, form: FormData): Promise<Bulk
 
   const supabase = await createClient()
   const org = member.org.id
-  const { data: rows } = await supabase.from('orders').select('id, status, delivery_date').eq('org_id', org).in('id', ids).in('status', FROM[action])
+  const { data: rows } = await supabase.from('orders').select('id, status, delivery_date, payment_status, payment_plan').eq('org_id', org).in('id', ids).in('status', FROM[action])
   const list = rows ?? []
   if (!list.length) return { ok: false, message: 'None of the ticked orders can change that way.' }
   const now = new Date().toISOString()
-  const patch = action === 'date' ? { delivery_date: date } : action === 'delivered' ? { status: 'delivered', delivered_at: now } : { status: action }
-  const { error } = await supabase.from('orders').update(patch).eq('org_id', org).in('id', list.map((r) => r.id))
+  const patch = action === 'date' ? { delivery_date: date } : action === 'delivered' ? { status: 'delivered', delivered_at: now, completed_by: member.userId } : { status: action }
+  // Money taken at the door is recorded for the orders that were still to be collected, and only those.
+  const got = p.data.collected
+  const paying = action === 'delivered' && got ? list.filter((r) => r.payment_status !== 'paid' && r.payment_plan === 'driver_collects').map((r) => r.id) : []
+  const rest = list.map((r) => r.id).filter((id) => !paying.includes(id))
+  const write = (ids: string[], extra = {}) => ids.length ? supabase.from('orders').update({ ...patch, ...extra }).eq('org_id', org).in('id', ids).in('status', FROM[action]) : Promise.resolve({ error: null })
+  const results = await Promise.all([write(rest), write(paying, got ? { payment_status: 'paid', payment_method: got, payment_method_title: PAYMENT_METHODS[got], paid_at: now } : {})])
+  const error = results.find((r) => r.error)?.error
   if (error) return { ok: false, message: 'Could not save. Try again.' }
   await supabase.from('order_events').insert(list.map((r) => action === 'date'
     ? { org_id: org, order_id: r.id, type: 'edited', note: `Delivery moved from ${r.delivery_date ?? 'no date'} to ${date}`, actor_id: member.userId }
     : { org_id: org, order_id: r.id, type: 'status', from_status: r.status, to_status: action, note: 'Changed with several orders at once', actor_id: member.userId }))
+  if (paying.length && got) await supabase.from('order_events').insert(paying.map((id) => ({ org_id: org, order_id: id, type: 'payment', note: `Collected on delivery: ${PAYMENT_METHODS[got]}`, actor_id: member.userId })))
   if (action !== 'date') for (const r of list) syncOrderToWebsite(org, member.org.settings, r.id, { delivered: action === 'delivered' })
   revalidatePath('/', 'layout')
   const skipped = ids.length - list.length
   const verb = action === 'date' ? `moved to ${date}` : action === 'delivered' ? 'marked delivered' : action === 'cancelled' ? 'cancelled' : 'set out for delivery'
-  return { ok: true, message: `${list.length} order${list.length === 1 ? '' : 's'} ${verb}.${skipped ? ` ${skipped} skipped (already finished).` : ''}` }
+  return { ok: true, message: `${list.length} order${list.length === 1 ? '' : 's'} ${verb}.${skipped ? ` ${skipped} skipped (finished or failed).` : ''}` }
 }
 
 /**

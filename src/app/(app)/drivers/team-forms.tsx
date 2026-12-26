@@ -1,5 +1,6 @@
 'use client'
 import { useActionState, useState } from 'react'
+import { keepTyped } from '@/lib/keep-typed'
 import { Icon } from '@/components/ui/icon'
 import { Modal } from '@/components/ui/modal'
 import { addMember, resetPassword, type TeamState } from './actions'
@@ -39,7 +40,7 @@ function AddMember({ owner }: { owner: boolean }) {
             <div className="rounded-2xl border border-[#EBEBEB] p-3 text-sm"><span className="cap block">Password to give them</span><span className="num font-semibold text-lg select-all">{pw}</span></div>
           </div>
         ) : (
-          <form id="add-member" action={action} className="flex flex-col gap-3">
+          <form id="add-member" onSubmit={keepTyped(action)} className="flex flex-col gap-3">
             <div className="seg w-full [&>*]:flex-1" role="radiogroup" aria-label="Role">
               {(['driver', 'office', ...(owner ? ['admin'] as const : [])] as const).map((r) => <button key={r} type="button" role="radio" aria-checked={role === r} onClick={() => setRole(r)}>{r === 'driver' ? 'Driver' : r === 'office' ? 'Office' : 'Admin'}</button>)}
             </div>
@@ -62,7 +63,7 @@ export function ResetPasswordButton({ userId, name }: { userId: string; name: st
   const [round, setRound] = useState(0)
   return (
     <>
-      <button type="button" className="btn2 !h-9 text-sm" onClick={() => setRound((r) => r + 1)}>Password</button>
+      <button type="button" className="btn2 !h-10 text-sm" onClick={() => setRound((r) => r + 1)}>Password</button>
       {round ? <ResetPassword key={round} userId={userId} name={name} /> : null}
     </>
   )
